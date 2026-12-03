@@ -4,6 +4,7 @@ import type { DragPoint } from './useLongPressDrag';
 
 interface Drag {
   description: string;
+  signedAmount?: string;
   transfer: boolean;
   point: DragPoint;
   over: boolean;
@@ -35,6 +36,7 @@ export function useTxnDeleteGesture(
       row.setAttribute('data-delete-dragging', '');
       setDrag({
         description: row.dataset.txnDeleteRow ?? '',
+        signedAmount: row.dataset.txnDeleteAmount,
         transfer: row.hasAttribute('data-transfer-group'),
         point,
         over: false,

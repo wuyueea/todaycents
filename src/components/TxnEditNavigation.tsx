@@ -12,6 +12,7 @@ export interface TxnEditOrigin {
   hash: string;
   monthKey?: string;
   calendarDay?: string;
+  calendarNoticeExpiresAt?: number;
   txnId: string;
   rowTop: number;
   scrollY: number;
@@ -37,6 +38,8 @@ export function readTxnEditOrigin(state: unknown): TxnEditOrigin | null {
       return null;
     }
   }
+  if (origin.calendarNoticeExpiresAt !== undefined &&
+      (!ledger || origin.calendarDay === undefined || !Number.isFinite(origin.calendarNoticeExpiresAt))) return null;
   if (typeof origin.locationKey !== 'string' || typeof origin.txnId !== 'string' ||
       typeof origin.search !== 'string' || typeof origin.hash !== 'string' ||
       !Number.isFinite(origin.rowTop) || !Number.isFinite(origin.scrollY)) return null;
@@ -48,11 +51,12 @@ export function isPlainLinkClick(event: MouseEvent<HTMLAnchorElement>): boolean 
     !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 }
 
-export function TxnEditLink({ txnId, direction, monthKey, calendarDay, className, children }: {
+export function TxnEditLink({ txnId, direction, monthKey, calendarDay, calendarNoticeExpiresAt, className, children }: {
   txnId: string;
   direction?: Direction;
   monthKey?: string;
   calendarDay?: string;
+  calendarNoticeExpiresAt?: number;
   className: string;
   children: ReactNode;
 }) {
@@ -76,6 +80,7 @@ export function TxnEditLink({ txnId, direction, monthKey, calendarDay, className
           hash: location.hash,
           monthKey,
           calendarDay,
+          calendarNoticeExpiresAt,
           txnId,
           rowTop: event.currentTarget.getBoundingClientRect().top,
           scrollY: window.scrollY,

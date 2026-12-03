@@ -49,7 +49,7 @@ describe('app shell', () => {
 
   it('renders 存储 as a pushed settings page', () => {
     const html = renderAt('/settings/storage');
-    expect(html).toContain('<h1>存储</h1>');
+    expect(html).toContain('<h1>存储与数据</h1>');
     expect(html).toContain('正在读取备份目录');
     expect(html).not.toContain('class="dock"');
     expect(html).toContain('class="add-back"');
@@ -81,7 +81,7 @@ describe('app shell', () => {
   it('renders /add as a sheet over 今天 with no dock', () => {
     const html = renderAt('/add');
     expect(html).toContain('随手记');
-    expect(html).toContain('class="entry-sheet"');
+    expect(html).toContain('class="entry-sheet quick-entry-sheet"');
     expect(html).toContain('data-entry-close');
     expect(html).toContain('<h1>今天</h1>');
     expect(html).not.toContain('class="dock"');
@@ -93,7 +93,7 @@ describe('app shell', () => {
     // The sheet is still in the tree (so its draft survives), but hidden from
     // sight and from assistive technology until 账户 steps back.
     expect(html).toMatch(/<div hidden(?:="")?>\s*<div class="entry-layer"/);
-    expect(html).toContain('class="entry-sheet"');
+    expect(html).toContain('class="entry-sheet quick-entry-sheet"');
     expect(html).toContain('aria-label="返回记账"');
     expect(html).toContain('href="/add"');
     // The sheet sits outside the routed <main>, so 账户 swapping the page

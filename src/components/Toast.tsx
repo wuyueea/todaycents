@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 /** How long a success line stays on screen, in milliseconds. */
-const TOAST_MS = 4000;
+export const TOAST_MS = 4000;
 
 export interface ToastProps {
   text: string;

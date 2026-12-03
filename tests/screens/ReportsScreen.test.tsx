@@ -186,20 +186,21 @@ describe('报表 · 月', () => {
     expect(html).toContain('class="reports-period__label num">2026年10月<');
   });
 
-  it('answers 钱去哪了 with the total, a six-label pie and the ranking', () => {
+  it('answers 消费结构 with the total, a full ring, four legend labels and the ranking', () => {
     store.data = monthData();
     const html = renderScreen();
 
-    expect(html).toContain('支出合计');
+    expect(html).toContain('总支出');
     expect(html).toContain('1,216.30');
     expect(html).toContain('收入');
     expect(html).toContain('1,500.00');
     expect(html).toContain('结余');
     expect(html).toContain('283.70');
 
-    expect(html).toContain('钱去哪了');
+    expect(html).toContain('消费结构');
     expect(html.match(/data-slice="/g)).toHaveLength(6);
-    expect(html.match(/<polyline/g)).toHaveLength(6);
+    const legend = html.match(/<ul[^>]*reports-pie__legend[^>]*>([\s\S]*?)<\/ul>/)?.[1];
+    expect(legend?.match(/<li>/g)).toHaveLength(4);
     expect(html).toContain('饮食');
     expect(html).toContain('40%');
     expect(html).toContain('486.20');
@@ -227,7 +228,8 @@ describe('报表 · 月', () => {
   it('ranks every category with a square swatch, an amount and a percent column', () => {
     store.data = monthData();
     const html = renderScreen();
-    expect(html.match(/reports-rank__swatch--/g)).toHaveLength(6);
+    const ranking = html.match(/<section[^>]*aria-label="分类排行"[^>]*>([\s\S]*?)<\/section>/)?.[1];
+    expect(ranking?.match(/reports-rank__swatch--/g)).toHaveLength(6);
     expect(html).toContain('reports-rank__percent');
     expect(html).toContain('饮食');
     expect(html).toContain('158.12');
@@ -344,14 +346,13 @@ describe('报表 · 年', () => {
     expect(html).toContain('aria-label="下一年"');
 
     expect(html).toContain(`${YEAR} 年`);
-    expect(html).toContain('支出合计');
+    expect(html).toContain('总支出');
     expect(html).toContain('1,216.30');
-    expect(html).toContain('钱去哪了');
+    expect(html).toContain('消费结构');
     expect(html.match(/data-slice="/g)).toHaveLength(6);
     expect(html).toContain('按月的支出');
     expect(html.match(/data-bar="/g)).toHaveLength(12);
 
-    expect(html).toContain('两头');
     expect(html).toContain('最贵的一个月');
     expect(html).toContain('7 月');
     expect(html).toContain('1,420.00');
@@ -401,7 +402,7 @@ describe('报表 · 年', () => {
 
     expect(html).toContain('这一年没有支出');
     expect(html).not.toContain('data-slice=');
-    expect(html).not.toContain('两头');
+    expect(html).not.toContain('最贵的一个月');
     expect(html).not.toContain('NaN');
   });
 

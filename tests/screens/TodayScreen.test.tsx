@@ -26,7 +26,7 @@ const store = vi.hoisted(() => ({ data: null as TodayData | null }));
 
 vi.mock('../../src/store/useDb', () => ({
   useDb: () => ({ db: { fake: true }, revision: 0, bump: () => {}, error: null }),
-  useQuery: () => ({ data: store.data, loading: store.data === null, error: null }),
+  useQuery: () => ({ data: store.data, loading: store.data === null, error: null, databaseStatus: 'ready' }),
 }));
 
 function txn(overrides: Partial<TxnRow> & Pick<TxnRow, 'id' | 'occurredDate'>): TxnRow {
@@ -196,7 +196,7 @@ describe('loadTodayData', () => {
 });
 
 describe('TodayScreen', () => {
-  it('opens on 今天 with the day written out and no totals, balance or budget', () => {
+  it('shows the date and only the daily spending and income', () => {
     const today = todayLocalISO();
     store.data = todayData([
       txn({ id: 'txn-lunch', occurredDate: today, note: '午饭' }),
@@ -208,12 +208,17 @@ describe('TodayScreen', () => {
         categoryName: '报销',
         categoryId: 'c-reimbursement',
       }),
+      txn({ id: 'transfer-out', occurredDate: today, direction: 'transfer', amountCents: -9400, transferGroupId: 'g' }),
+      txn({ id: 'transfer-in', occurredDate: today, direction: 'transfer', amountCents: 9400, transferGroupId: 'g' }),
+      txn({ id: 'adjust', occurredDate: today, direction: 'adjust', amountCents: 8700 }),
     ]);
     const html = renderScreen();
 
     expect(html).toContain('<h1>今天</h1>');
     expect(html).toContain(formatMonthDay(today));
     expect(html).toContain(`dateTime="${today}"`);
+    expect(html).toContain('<span class="today-summary__label">出</span> <span class="num">12.30</span>');
+    expect(html).toContain('<span class="today-summary__label">入</span> <span class="num">300.00</span>');
 
     for (const banned of ['总支出', '总入账', '余额', '额度', '预算', '合计', '本月']) {
       expect(html).not.toContain(banned);
@@ -258,8 +263,7 @@ describe('TodayScreen', () => {
 
     expect(card(html, 'txn-newest')).toContain('饮食');
     expect(card(html, 'txn-newest')).toContain('饭卡');
-    expect(card(html, 'txn-newest')).toContain('饭卡 午饭');
-    expect(card(html, 'txn-newest')).not.toContain('饭卡 · 午饭');
+    expect(card(html, 'txn-newest')).toContain('<span>饭卡</span> · <span>午饭</span>');
     expect(card(html, 'txn-newest')).toContain('午饭');
     expect(card(html, 'txn-newest')).toContain('−12.30');
     expect(card(html, 'txn-middle')).toContain('未分类');

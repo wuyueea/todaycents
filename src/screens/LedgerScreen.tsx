@@ -1,16 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import { AmountText, formatCentsDisplay } from '../components/AmountText';
+import { formatCentsDisplay } from '../components/AmountText';
 import { LedgerCalendar } from '../components/LedgerCalendar';
-import { TxnDeleteRow } from '../components/TxnDelete';
-import { TxnEditLink, useRestoreTxnEditScroll } from '../components/TxnEditNavigation';
+import { StatementStateIcon } from '../components/StatementStateIcon';
+import { TOAST_MS } from '../components/Toast';
+import { TxnList } from '../components/TxnList';
+import { useRestoreTxnEditScroll } from '../components/TxnEditNavigation';
 import type { TxnEditOrigin } from '../components/TxnEditNavigation';
-import { ProjectMark, UncategorisedLabel, isUncategorised } from '../components/TxnMarks';
-import { countMovements, orderTransferLegs } from '../components/txnOrder';
+import { countMovements } from '../components/txnOrder';
 import { useQuery } from '../store/useDb';
 import { useToday } from '../store/useToday';
-import { listTxnsByMonth, monthSummary } from '../db/repos/txns';
+import { listTxnsByMonth } from '../db/repos/txns';
 import type { TxnRow } from '../db/repos/txns';
 import type { Db } from '../db/driver';
+import { addCashFlow } from '../domain/cashFlow';
+import type { CashFlowTotals } from '../domain/cashFlow';
 import {
   daysBetweenISO,
   formatMonthDay,
@@ -25,11 +28,9 @@ import {
  * 流水: the month's rows as one card per day, with a day-bar navigation strip.
  *
  * The list is listTxnsByMonth — live rows of the selected month, newest day
- * first — and the hero's numbers are monthSummary, computed from exactly the
- * same rows and joins. The month is state, not today: a finished month stays
- * readable. A soft-deleted row therefore leaves both the list and the totals in
- * the same refetch, and nothing on this screen sums money itself except the day
- * totals and the bars, which use the same direction rules.
+ * first. The month totals, day totals and bars use this same snapshot and the
+ * shared cash-flow rules. A soft-deleted row leaves the list and the totals
+ * together after the write.
  *
  * A transfer arrives as two legs, one negative and one positive. The display
  * keeps the pair together with the out leg first, and neither leg may be
@@ -43,20 +44,16 @@ export interface LedgerData {
   monthKey: string;
   /** Live rows of the month, repository order (newest day first). */
   rows: TxnRow[];
-  /** Spending in positive integer cents, from monthSummary. */
+  /** Spending in positive integer cents. */
   expenseCents: number;
-  /** Earning in positive integer cents, from monthSummary. */
+  /** Earning in positive integer cents. */
   incomeCents: number;
 }
 
 /** One date card: its rows and that day's own 出/入 totals. */
-export interface LedgerDayGroup {
+export interface LedgerDayGroup extends CashFlowTotals {
   date: string;
   rows: TxnRow[];
-  /** Positive integer cents; only this day's expense rows. */
-  expenseCents: number;
-  /** Positive integer cents; only this day's income rows. */
-  incomeCents: number;
 }
 
 /**
@@ -95,12 +92,7 @@ export function groupTxnsByDate(rows: readonly TxnRow[]): LedgerDayGroup[] {
       });
     }
 
-    const group = groups[groups.length - 1]!;
-    if (row.direction === 'expense') {
-      group.expenseCents += -row.amountCents;
-    } else if (row.direction === 'income') {
-      group.incomeCents += row.amountCents;
-    }
+    addCashFlow(groups[groups.length - 1]!, row);
   }
   return groups;
 }
@@ -193,92 +185,15 @@ function ledgerBarLabel(bar: LedgerDayBar): string {
 /** A bar's height in px: square-root scale, with a 2px floor. */
 export function barHeightPx(cents: number, maxCents: number): number {
   if (cents <= 0) return 2;
-  return Math.max(2, Math.round(Math.sqrt(cents / Math.max(1, maxCents)) * 74));
+  return Math.max(2, Math.round(Math.sqrt(cents / Math.max(1, maxCents)) * 64));
 }
 
-/**
- * The screen's one query. Both halves take the same month key, so the hero can
- * never describe a different set of rows than the cards below it.
- */
+/** Read the ledger once so a concurrent write cannot split the list and totals. */
 export async function loadLedgerData(db: Db, monthKey: string): Promise<LedgerData> {
   const rows = await listTxnsByMonth(db, monthKey);
-  const summary = await monthSummary(db, monthKey);
-  return {
-    monthKey,
-    rows,
-    expenseCents: summary.expenseCents,
-    incomeCents: summary.incomeCents,
-  };
-}
-
-/** A row's rounded mark: a category initial or a kind glyph. */
-function ledgerGlyph(row: TxnRow): string {
-  if (row.direction === 'transfer') return '⇄';
-  if (row.direction === 'adjust') return '≈';
-  return (row.categoryName ?? '未').slice(0, 1);
-}
-
-/** The amount's neighbour: a category, or the row's real kind. */
-function ledgerLabel(row: TxnRow): string {
-  if (row.direction === 'transfer') return '转账';
-  if (row.direction === 'adjust') return '调整';
-  return row.categoryName ?? '未分类';
-}
-
-// Transfer legs share one edit and delete target while retaining their row identity.
-function LedgerRowView({ row, monthKey, calendarDay }: { row: TxnRow; monthKey: string; calendarDay?: string }) {
-  const isTransfer = row.direction === 'transfer';
-  const meta = isTransfer
-    ? `${row.amountCents < 0 ? '转出' : '转入'} · ${row.accountName}${
-        row.note !== '' ? ` ${row.note}` : ''
-      }`
-    : row.direction === 'adjust'
-      ? `${row.accountName} · 不算支出也不算收入`
-      : null;
-
-  const body = (
-    <>
-      <span
-        className={
-          isTransfer ? 'ledger-row__dot ledger-row__dot--outline' : 'ledger-row__dot'
-        }
-        aria-hidden="true"
-      >
-        {ledgerGlyph(row)}
-      </span>
-      <span className="ledger-row__body">
-        <span className="ledger-row__head">
-          <span className="ledger-row__category">
-            {isUncategorised(row) ? <UncategorisedLabel /> : ledgerLabel(row)}
-          </span>
-        </span>
-        <span className="ledger-row__meta">
-          {meta !== null ? (
-            meta
-          ) : (
-            <>
-              <span className="ledger-row__account">{row.accountName}</span>
-              {row.note !== '' && <span className="ledger-row__note">{row.note}</span>}
-              <ProjectMark row={row} />
-            </>
-          )}
-        </span>
-      </span>
-      <AmountText cents={row.amountCents} direction={row.direction} />
-    </>
-  );
-
-  return (
-    <TxnEditLink
-      className="ledger-row"
-      txnId={row.id}
-      direction={row.direction}
-      monthKey={monthKey}
-      calendarDay={calendarDay}
-    >
-      {body}
-    </TxnEditLink>
-  );
+  const totals = { expenseCents: 0, incomeCents: 0 };
+  for (const row of rows) addCashFlow(totals, row);
+  return { monthKey, rows, ...totals };
 }
 
 /** The month's day bars, as a strip above the cards. */
@@ -334,14 +249,50 @@ function LedgerBars({
   );
 }
 
-function scrollToLedgerDay(date: string, throughCalendar = false) {
+function scrollToLedgerDay(date: string, behavior: ScrollBehavior) {
   const target = document.getElementById(`ledger-day-${date}`);
   if (target === null) return;
   target.querySelector('h2')?.focus({ preventScroll: true });
   // Keep the day heading below the translucent Android status bar.
   const inset = document.querySelector('.status-veil')?.getBoundingClientRect().height ?? 0;
   const top = target.getBoundingClientRect().top + window.scrollY - inset - 8;
-  window.scrollTo({ top: Math.max(0, top), behavior: throughCalendar ? 'auto' : 'smooth' });
+  window.scrollTo({ top: Math.max(0, top), behavior });
+}
+
+function CalendarIcon() {
+  return <svg className="ledger-calendar-icon" width="24" height="24" viewBox="0 0 24 24"
+    fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
+    <rect x="3.5" y="5.5" width="17" height="15" rx="3" />
+    <path d="M7 3.5v4m10-4v4M4 9h16M8 12.5h.3m3.5 0h.3m3.6 0h.3m-8 4h.3m3.5 0h.3m3.6 0h.3" />
+  </svg>;
+}
+
+function LedgerWaiting({ opening }: { opening: boolean }) {
+  return <section className="ledger-state ledger-state--waiting">
+    <p role="status"><span className="ledger-state__spinner" aria-hidden="true" />
+      {opening ? '正在打开账本…' : '正在加载本月流水…'}
+    </p>
+    <div aria-hidden="true">
+      {[0, 1, 2].map(index => (
+        <div className="ledger-placeholder" key={index}>
+          <span /><span><span /><span /></span><span />
+        </div>
+      ))}
+    </div>
+  </section>;
+}
+
+function LedgerNotice({ kind }: { kind: 'empty' | 'db-error' | 'query-error' }) {
+  const empty = kind === 'empty';
+  const title = empty ? '本月还没有流水' : kind === 'db-error' ? '账本暂时打不开' : '本月流水暂时打不开';
+  const message = empty ? '可切换其他月份以查看流水。'
+    : kind === 'db-error' ? '请重新打开应用后再试。' : '查询本月流水时出现问题，请稍后重试。';
+  return <section className="ledger-state ledger-state--notice" data-state={kind} role={empty ? undefined : 'alert'}>
+    <StatementStateIcon empty={empty} className="ledger-state__icon" />
+    <h2>{title}</h2>
+    <p>{message}</p>
+    {empty && <div className="ledger-state__lines" aria-hidden="true"><span /><span /><span /></div>}
+  </section>;
 }
 
 export default function LedgerScreen({ editReturn = null }: { editReturn?: TxnEditOrigin | null }) {
@@ -349,15 +300,19 @@ export default function LedgerScreen({ editReturn = null }: { editReturn?: TxnEd
   const currentMonthKey = monthKeyOf(today);
   const [monthKey, setMonthKey] = useState(editReturn?.monthKey ?? currentMonthKey);
   const [calendarOpen, setCalendarOpen] = useState(false);
-  const [dayJump, setDayJump] = useState<{ date: string } | null>(() =>
+  const [dayJump, setDayJump] = useState<{ date: string; behavior?: ScrollBehavior } | null>(() =>
     editReturn?.calendarDay === undefined ? null : { date: editReturn.calendarDay }
   );
-  // The return restores the row's scroll position while keeping the date feedback.
+  const [noticeExpiresAt, setNoticeExpiresAt] = useState<number | null>(() => {
+    const expiresAt = editReturn?.calendarNoticeExpiresAt;
+    return expiresAt !== undefined && expiresAt > Date.now() ? expiresAt : null;
+  });
   const handledJump = useRef(dayJump);
   const lastPositionedMonth = useRef(editReturn?.monthKey);
   const query = useQuery<LedgerData>(
     database => loadLedgerData(database, monthKey),
-    [monthKey]
+    [],
+    monthKey
   );
 
   // useQuery keeps the previous snapshot while the next month loads. Showing it
@@ -365,16 +320,16 @@ export default function LedgerScreen({ editReturn = null }: { editReturn?: TxnEd
   // month's numbers, so a snapshot from a different month is treated as absent.
   const data = query.data?.monthKey === monthKey ? query.data : null;
   const groups = data === null ? [] : groupTxnsByDate(data.rows);
-  const bars = dailyExpenseBars(groups, monthKey, today);
   const atCurrentMonth = monthKey >= currentMonthKey;
   const atFirstMonth = monthKey === '0000-01';
   const previousMonth = atFirstMonth ? monthKey : shiftMonthKey(monthKey, -1);
   const nextMonth = atCurrentMonth ? monthKey : shiftMonthKey(monthKey, 1);
   const monthLabel = formatMonthLabel(monthKey);
+  const [yearLabel, monthPart] = monthLabel.split('年');
   const ready = data !== null && !query.loading;
   const selectedDay = dayJump?.date ?? null;
   const hasSelectedDay = groups.some(group => group.date === selectedDay);
-  const emptyDay = selectedDay !== null && ready && !hasSelectedDay
+  const emptyDay = selectedDay !== null && data !== null && !hasSelectedDay && noticeExpiresAt !== null
     ? `${monthLabel}${Number(selectedDay.slice(-2))}日没有流水。` : null;
 
   useEffect(() => {
@@ -386,68 +341,70 @@ export default function LedgerScreen({ editReturn = null }: { editReturn?: TxnEd
   useEffect(() => {
     if (dayJump === null || !ready || handledJump.current === dayJump) return;
     handledJump.current = dayJump;
-    if (hasSelectedDay) scrollToLedgerDay(dayJump.date, true);
-    else window.scrollTo({ top: 0 });
+    if (hasSelectedDay) {
+      scrollToLedgerDay(dayJump.date, dayJump.behavior ?? 'auto');
+    } else {
+      window.scrollTo({ top: 0 });
+      setNoticeExpiresAt(Date.now() + TOAST_MS);
+    }
   }, [dayJump, ready, hasSelectedDay]);
+  useEffect(() => {
+    if (noticeExpiresAt === null) return;
+    const timer = window.setTimeout(() => setNoticeExpiresAt(null), Math.max(0, noticeExpiresAt - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [noticeExpiresAt]);
 
   const showMonth = (next: string) => {
     setDayJump(null);
+    setNoticeExpiresAt(null);
     setMonthKey(next);
     if (next === monthKey) window.scrollTo({ top: 0 });
   };
+
+  function selectDay(date: string, behavior: ScrollBehavior) {
+    setNoticeExpiresAt(null);
+    setDayJump({ date, behavior });
+    setMonthKey(monthKeyOf(date));
+  }
 
   return (
     <div className="ledger-screen">
       <header className="ledger-hero">
         <div className="ledger-month">
-          <div>
-            <p className="ledger-month__eyebrow">流水</p>
-            <h1 className="ledger-month__title">
-              <button type="button" className="ledger-month__calendar" aria-haspopup="dialog"
-                aria-expanded={calendarOpen} title="选择日期" onClick={() => setCalendarOpen(true)}>
-                {monthLabel}<span className="ledger-month__calendar-icon" aria-hidden="true" />
-              </button>
-            </h1>
-          </div>
+          <h1 className="ledger-month__title">
+            <button type="button" className="ledger-month__calendar" aria-haspopup="dialog"
+              aria-expanded={calendarOpen} aria-label={monthLabel} title="选择日期" onClick={() => setCalendarOpen(true)}>
+              <span>{yearLabel}年<wbr /><span className="ledger-month__part">{monthPart}</span></span>
+              <CalendarIcon />
+            </button>
+          </h1>
           {data !== null && (
-            <span className="ledger-month__count">{countMovements(data.rows)} 笔</span>
+            <span className="ledger-month__count sr-only">{countMovements(data.rows)} 笔</span>
           )}
         </div>
 
-        {data !== null && (
-          <div className="ledger-sum" aria-label="本月合计">
-            <div className="ledger-sum__cell">
-              <span className="ledger-hero__label">出</span>
-              <strong className="num">{formatCentsDisplay(data.expenseCents)}</strong>
-            </div>
-            <div className="ledger-sum__cell">
-              <span className="ledger-hero__label">入</span>
-              <strong className="num">{formatCentsDisplay(data.incomeCents)}</strong>
-            </div>
+        <div className="ledger-sum" role="group" aria-label="本月合计">
+          <div className="ledger-sum__cell">
+            <span className="ledger-hero__label">出</span>
+            <strong className="num">{data === null ? '—' : formatCentsDisplay(data.expenseCents)}</strong>
           </div>
-        )}
+          <div className="ledger-sum__cell ledger-sum__cell--income">
+            <span className="ledger-hero__label">入</span>
+            <strong className="num">{data === null ? '—' : formatCentsDisplay(data.incomeCents)}</strong>
+          </div>
+        </div>
       </header>
 
-      {data !== null && data.rows.length > 0 && (
-        <LedgerBars bars={bars} onJump={date => {
-          setDayJump(null);
-          scrollToLedgerDay(date);
-        }} />
-      )}
-
-      {emptyDay !== null && <p className="ledger-note ledger-note--empty-day" role="status">{emptyDay}</p>}
+      {groups.length > 0 && <LedgerBars bars={dailyExpenseBars(groups, monthKey, today)}
+        onJump={date => selectDay(date, 'smooth')} />}
       {data === null ? (
         query.error !== null ? (
-          <p className="ledger-note ledger-note--error" role="alert">
-            流水暂时打不开
-          </p>
+          <LedgerNotice kind={query.databaseStatus === 'error' ? 'db-error' : 'query-error'} />
         ) : (
-          <p className="ledger-note" role="status">
-            正在加载流水…
-          </p>
+          <LedgerWaiting opening={query.databaseStatus === 'opening'} />
         )
       ) : groups.length === 0 ? (
-        emptyDay !== null ? null : <p className="ledger-note">本月还没有流水</p>
+        <LedgerNotice kind="empty" />
       ) : (
         <div className="ledger-days">
           {groups.map(group => (
@@ -464,25 +421,21 @@ export default function LedgerScreen({ editReturn = null }: { editReturn?: TxnEd
                 </h2>
                 <p className="ledger-day__totals">
                   <span className="ledger-day__total ledger-day__total--expense">
-                    出 {formatCentsDisplay(group.expenseCents)}
+                    出 <span className="num">{formatCentsDisplay(group.expenseCents)}</span>
                   </span>
                   <span className="ledger-day__total ledger-day__total--income">
-                    入 {formatCentsDisplay(group.incomeCents)}
+                    入 <span className="num">{formatCentsDisplay(group.incomeCents)}</span>
                   </span>
                 </p>
               </header>
-              <ul className="ledger-day__rows">
-                {orderTransferLegs(group.rows).map(row => (
-                  <TxnDeleteRow key={row.id} row={row} label={ledgerLabel(row)}>
-                    <LedgerRowView row={row} monthKey={monthKey} calendarDay={selectedDay ?? undefined} />
-                  </TxnDeleteRow>
-                ))}
-              </ul>
+              <TxnList rows={group.rows} monthKey={monthKey} calendarDay={selectedDay ?? undefined}
+                calendarNoticeExpiresAt={noticeExpiresAt ?? undefined} />
             </section>
           ))}
         </div>
       )}
 
+      {emptyDay !== null && <p className="ledger-empty-day" role="status"><CalendarIcon /><span>{emptyDay}</span></p>}
       <div className="ledger-switch" role="group" aria-label="月份切换">
         <button
           type="button"
@@ -512,8 +465,7 @@ export default function LedgerScreen({ editReturn = null }: { editReturn?: TxnEd
           }}
           onDay={date => {
             setCalendarOpen(false);
-            setDayJump({ date });
-            setMonthKey(monthKeyOf(date));
+            selectDay(date, 'auto');
           }} />
       )}
     </div>

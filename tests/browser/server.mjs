@@ -15,8 +15,15 @@ await build({
   plugins: [{
     name: 'browser-test-driver', enforce: 'pre',
     resolveId(id, importer) {
-      if (id === './capacitorDriver' && importer?.replaceAll('\\', '/').endsWith('/src/db/index.ts')) {
+      const source = importer?.replaceAll('\\', '/');
+      if (id === './capacitorDriver' && source?.endsWith('/src/db/index.ts')) {
         return path.join(root, 'tests/browser/driver.ts');
+      }
+      if (id === '../backup/device' && /\/src\/screens\/(StorageReset|BackupScreen)\.tsx$/.test(source ?? '')) {
+        return path.join(root, 'tests/browser/backupDevice.ts');
+      }
+      if (id === '../storage/folder' && source?.endsWith('/src/screens/StorageScreen.tsx')) {
+        return path.join(root, 'tests/browser/storageFolder.ts');
       }
     },
   }, react()],

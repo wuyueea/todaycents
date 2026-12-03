@@ -136,7 +136,7 @@ export function backupFileMeta(rows: number, bytes: number): string {
  */
 export function plannedCopyNote(folderName: string | null): string {
   return folderName === null
-    ? '还没有可写的文件夹，这一份只会放进应用缓存，系统可能清理；要留住它，请先到「设置 › 存储」允许访问。'
+    ? '还没有可写的文件夹，这一份只会放进应用缓存，系统可能清理；要留住它，请先到「设置 › 存储与数据」允许访问。'
     : `这一份会存到「${folderName}」文件夹。`;
 }
 

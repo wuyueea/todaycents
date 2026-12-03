@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AmountText, formatCentsDisplay } from '../components/AmountText';
 import { AmountKeypadField } from '../components/AmountKeypadField';
+import { SettingsIcon } from '../components/SettingsIcon';
 import { UnusedRecordDeleteSheet } from '../components/UnusedRecordDeleteSheet';
 import { reorderedIds, useReorderGesture } from '../components/useReorderGesture';
 import type { ReorderInsertion } from '../components/useReorderGesture';
@@ -700,7 +701,7 @@ export default function AccountsScreen() {
               : undefined
           }
         >
-          ‹
+          <SettingsIcon name="back" />
         </Link>
         <h1 id="accounts-heading" tabIndex={-1}>账户</h1>
       </header>
@@ -725,7 +726,14 @@ export default function AccountsScreen() {
         </section>
       )}
 
-      {hasAccountOrder && <p className="accounts-order-hint">长按账户拖动排序</p>}
+      <div className="accounts-list-tools">
+        {hasAccountOrder && <p className="accounts-order-hint">长按账户拖动排序</p>}
+        <label className="accounts-toggle">
+          <input type="checkbox" checked={showArchived} disabled={busy}
+            onChange={event => toggleArchived(event.target.checked)} />
+          显示已归档
+        </label>
+      </div>
       {data === null ? (
         query.error !== null ? (
           <p className="accounts-note accounts-note--error" role="alert">
@@ -859,6 +867,7 @@ export default function AccountsScreen() {
                     aria-expanded={selectedId === account.id}
                     onClick={() => selectAccount(account)}
                   >
+                    <span className="settings-row__icon"><SettingsIcon name={account.type === 'ewallet' ? 'wallet' : account.type === 'cash' ? 'cash' : 'card'} /></span>
                     <span className="accounts-row__main">
                       <span className="accounts-row__name">{account.name}</span>
                       <span className="accounts-row__type">{ACCOUNT_TYPE_LABELS[account.type]}</span>
@@ -1017,16 +1026,6 @@ export default function AccountsScreen() {
           ))}
         </ul>
       )}
-
-      <label className="accounts-toggle">
-        <input
-          type="checkbox"
-          checked={showArchived}
-          disabled={busy}
-          onChange={event => toggleArchived(event.target.checked)}
-        />
-        显示已归档
-      </label>
 
       {!showCreate && (
         <button

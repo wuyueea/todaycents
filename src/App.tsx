@@ -54,6 +54,12 @@ export default function App() {
   locationRef.current = location;
   const [exitHint, setExitHint] = useState(0);
   const [quickEntryDraft, setQuickEntryDraft] = useState<QuickEntrySessionDraft | null>(null);
+  const entryReturnFocus = useRef<string | null>(null);
+  useEffect(() => {
+    if (entryReturnFocus.current === null || entryReturnFocus.current !== location.key) return;
+    entryReturnFocus.current = null;
+    document.querySelector<HTMLElement>('.dock__plus')?.focus({ preventScroll: true });
+  }, [location.key]);
   // GlobalPurgeUndo owns the stored undo record, but the exit warning lives in
   // this shell. Lifting whether the bar is visible lets the warning stack above
   // it instead of covering the 撤销 action for two seconds.
@@ -101,13 +107,10 @@ export default function App() {
   const isFullScreen = /^\/(add|transfer|accounts|txn\/[^/]+|settings\/.+)\/?$/.test(
     location.pathname
   );
-  // 今天、流水、报表 and 设置 own their edge-to-edge padding on the v1
-  // layout; the pushed pages still use the old shell until their turn.
+  const isToday = baseLocation.pathname === '/';
+  const isTabPage = /^\/(ledger\/?|reports\/?|settings\/?)?$/.test(baseLocation.pathname);
   const isV1Main =
-    baseLocation.pathname === '/' ||
-    baseLocation.pathname === '/ledger' ||
-    baseLocation.pathname === '/reports' ||
-    baseLocation.pathname === '/settings' ||
+    isTabPage ||
     baseLocation.pathname === '/accounts' ||
     baseLocation.pathname.startsWith('/txn/') ||
     baseLocation.pathname === '/settings/categories' ||
@@ -117,13 +120,15 @@ export default function App() {
     baseLocation.pathname === '/settings/fixed' ||
     baseLocation.pathname === '/settings/backup' ||
     baseLocation.pathname === '/settings/storage';
-  const status = db ? null : error ? '数据层未就绪' : '正在加载数据…';
+  const pageOwnsDbStatus = isToday || /^\/(ledger|reports|settings(?:\/storage)?)\/?$/.test(baseLocation.pathname);
+  const status = db || pageOwnsDbStatus ? null : error ? '数据层未就绪' : '正在加载数据…';
   const onTxnList = /^(\/|\/ledger\/?|\/settings\/projects\/[^/]+\/?)$/.test(location.pathname)
     || projectTransactionsParent(location.pathname) !== null;
 
   return (
     <div
-      className={isFullScreen ? 'app-shell app-shell--full' : 'app-shell'}
+      className={['app-shell', isTabPage && 'app-shell--tabs', isFullScreen && 'app-shell--full']
+        .filter(Boolean).join(' ')}
       data-testid="app-root"
     >
       {/* The Android status bar floats over the WebView; without this the
@@ -131,7 +136,7 @@ export default function App() {
           the app's content below the bar while the bar stays legible. */}
       <div className="status-veil" aria-hidden="true" />
 
-      <main className={isV1Main ? 'app-main app-main--v1' : 'app-main'}>
+      <main className={isV1Main ? 'app-main app-main--v1' : 'app-main'} inert={isEntryOpen}>
         {status !== null && (
           <p className="app-db-status" role="status">
             {status}
@@ -155,9 +160,9 @@ export default function App() {
             {/* The old transfer page is gone; its links land on 随手记. */}
             <Route path="/transfer" element={<Navigate to={LEGACY_TRANSFER_TARGET} replace />} />
             <Route path="/txn/:id" element={<TxnEditScreen />} />
-            <Route path="/settings" element={<SettingsScreen onLedgerReset={() => setQuickEntryDraft(null)} />} />
+            <Route path="/settings" element={<SettingsScreen />} />
             <Route path="/settings/backup" element={<BackupScreen />} />
-            <Route path="/settings/storage" element={<StorageScreen />} />
+            <Route path="/settings/storage" element={<StorageScreen onLedgerReset={() => setQuickEntryDraft(null)} />} />
             <Route path="/settings/tags" element={<TagsScreen />} />
             <Route path="/settings/categories" element={<CategoriesScreen />} />
             <Route path="/settings/projects" element={<ProjectsScreen />} />
@@ -182,8 +187,10 @@ export default function App() {
             keptDraft={quickEntryDraft}
             onDraftChange={setQuickEntryDraft}
             onClose={() => {
-              if (backgroundLocation) navigate(-1);
-              else navigate('/', { replace: true });
+              if (backgroundLocation) {
+                entryReturnFocus.current = backgroundLocation.key;
+                navigate(-1);
+              } else navigate('/', { replace: true });
             }}
           />
         </div>

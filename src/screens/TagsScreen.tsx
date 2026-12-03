@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Sheet } from '../components/Sheet';
+import { SettingsIcon } from '../components/SettingsIcon';
 import type { Db } from '../db/driver';
 import type { Tag, TagPurgeInspection } from '../db/repos/tags';
 import {
@@ -603,6 +604,7 @@ export default function TagsScreen() {
           </form>
         ) : (
           <>
+            <span className="settings-row__icon"><SettingsIcon name="tag" /></span>
             <div className="tag-row__main">
               <span className="tag-row__name">
                 {tag.name}
@@ -633,15 +635,14 @@ export default function TagsScreen() {
     <div className="tags-screen tags-screen--v1">
       <header className="settings-header">
         <Link className="add-back" to="/settings" aria-label="返回设置">
-          ‹
+          <SettingsIcon name="back" />
         </Link>
         <h1>标签</h1>
-        {data !== null && <span className="settings-header__meta">{liveTags.length} 个</span>}
       </header>
 
       <label className="tags-search">
         <span className="tags-search__icon" aria-hidden="true">
-          ⌕
+          <SettingsIcon name="search" />
         </span>
         <input
           className="tags-search__input"
@@ -671,7 +672,7 @@ export default function TagsScreen() {
             </div>
           ) : (
             <section aria-labelledby="tags-live-title">
-              <h2 className="tags-section" id="tags-live-title">
+              <h2 className="sr-only" id="tags-live-title">
                 在用的
               </h2>
               <ul className="tags-list">{visibleLiveTags.map(renderTag)}</ul>

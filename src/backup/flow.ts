@@ -252,12 +252,10 @@ export async function resetWithBackup(
   const current = await buildBackup(db);
   const beforeFileName = beforeBackupFileName(now);
   const beforeDestination = await writer.writeCopy(beforeFileName, serializeBackup(current));
+  if (beforeDestination.kind === 'none') throw new Error('未能保存清除前的备份');
 
   const counts = await readResetCounts(db);
   await resetLedger(db);
 
-  const savedName = beforeDestination.kind === 'none'
-    ? beforeFileName
-    : (beforeDestination.fileName ?? beforeFileName);
-  return { beforeFileName: savedName, beforeDestination, counts };
+  return { beforeFileName: beforeDestination.fileName ?? beforeFileName, beforeDestination, counts };
 }

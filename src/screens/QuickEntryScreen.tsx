@@ -5,8 +5,9 @@ import {
   formatAmountDraft,
 } from '../components/AmountKeypad';
 import { Sheet } from '../components/Sheet';
+import { EntryIcon } from '../components/EntryIcon';
 import { createSaveExit } from '../components/saveExit';
-import { isPlainLinkClick } from '../components/TxnEditNavigation';
+import { useQuickEntryKeyboard } from './useQuickEntryKeyboard';
 import type { ChangeEvent, FormEvent, MouseEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { createTagForPicker } from '../components/createTagForPicker';
@@ -368,7 +369,7 @@ export function amountDraftDisplay(current: string, direction: EntryDirection): 
   return formatAmountDraft(current, direction === 'expense');
 }
 
-/** A local-calendar day shift, used only for the 今天/昨天/前天 quick chips. */
+/** Shift one local calendar day from the date selected in the form. */
 function shiftDayISO(dateISO: string, delta: number): string {
   const [year, month, day] = dateISO.split('-').map(Number);
   const shifted = new Date(year, month - 1, day + delta);
@@ -397,8 +398,6 @@ export interface QuickEntryScreenProps {
    */
   active?: boolean;
 }
-
-type QuickEntryDestination = 'close' | 'ledger';
 
 function defaultEntryCategory(data: QuickEntryData | null, direction: CategoryDirection): string | null {
   const id = data?.lastUsed[direction].categoryId;
@@ -456,7 +455,7 @@ export default function QuickEntryScreen({
   const navigate = useNavigate();
   const today = useToday();
   const newTagRef = useRef<HTMLInputElement>(null);
-  const fieldsRef = useRef<HTMLDivElement>(null);
+  const saving = useRef(false);
   const tagRowRef = useRef<HTMLDivElement>(null);
   const topCategoryRowRef = useRef<HTMLDivElement>(null);
   const subCategoryRowRef = useRef<HTMLDivElement>(null);
@@ -467,6 +466,8 @@ export default function QuickEntryScreen({
   const [projectId, setProjectId] = useState<string | null>(keptDraft?.projectId ?? null);
   const [createdTags, setCreatedTags] = useState<Tag[]>([]);
   const [tagOpen, setTagOpen] = useState(Boolean(keptDraft?.newTag));
+  const [tagPickerOpen, setTagPickerOpen] = useState(Boolean(keptDraft?.newTag));
+  const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   const [newTag, setNewTag] = useState(keptDraft?.newTag ?? '');
   const [tagError, setTagError] = useState<string | null>(null);
   const [creatingTag, setCreatingTag] = useState(false);
@@ -488,9 +489,9 @@ export default function QuickEntryScreen({
   const [problems, setProblems] = useState<QuickEntryProblems>(noProblems);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [leaveFor, setLeaveFor] = useState<QuickEntryDestination | null>(null);
-  const [keypadActive, setKeypadActive] = useState(true);
-  const [fieldsOverflow, setFieldsOverflow] = useState(false);
+  const [confirmLeave, setConfirmLeave] = useState(false);
+  const { android, keyboard, setKeyboard, editAmount, requestKeyboard, idleEditor } = useQuickEntryKeyboard(active && !confirmLeave);
+  const keypadActive = keyboard === 'amount';
 
   const query = useQuery<QuickEntryData>(async database => {
     const categories = await listCategories(database);
@@ -513,7 +514,7 @@ export default function QuickEntryScreen({
   }, []);
 
   const close = onClose ?? (() => navigate('/'));
-  const exit = createSaveExit(submitting, () => requestLeave('close'));
+  const exit = createSaveExit(submitting, requestLeave);
   const data = query.data;
   const isTransfer = direction === 'transfer';
   const transferNeedsAccounts = isTransfer && data !== null && data.accounts.length < 2;
@@ -594,11 +595,6 @@ export default function QuickEntryScreen({
     ...liveTags,
   ];
   const activeProjects = (data?.projects ?? []).filter(project => project.status === 'active');
-  const quickDates = [
-    { value: today, label: '今天' },
-    { value: shiftDayISO(today, -1), label: '昨天' },
-    { value: shiftDayISO(today, -2), label: '前天' },
-  ];
   const dateHint = entryDateHint(date, today);
   const amountShown = amountDraftDisplay(amount, direction);
 
@@ -607,27 +603,24 @@ export default function QuickEntryScreen({
     if (active instanceof HTMLElement) active.blur();
   };
 
-  function leave(destination: QuickEntryDestination) {
-    if (destination === 'ledger') navigate('/ledger', { replace: true });
-    else close();
-  }
-
-  function requestLeave(destination: QuickEntryDestination) {
+  function requestLeave() {
+    if (saving.current) return;
     if (keptDraft === null && !hasDraftInput) {
-      leave(destination);
+      close();
       return;
     }
     blurActive();
-    setLeaveFor(destination);
+    if (keyboard === 'text' || keyboard === 'date') setKeyboard('idle');
+    setConfirmLeave(true);
   }
 
   function finishLeaving(keep: boolean) {
-    if (leaveFor === null) return;
+    if (!confirmLeave) return;
     onDraftChange?.(keep && hasDraftInput ? {
       direction, amount, categoryChoices, accountChoices, fromChoice, toChoice,
       dateChoice, note, tagIds, newTag, projectId,
     } : null);
-    leave(leaveFor);
+    close();
   }
 
   /**
@@ -637,10 +630,23 @@ export default function QuickEntryScreen({
    * way, so a note can be finished and saved without reopening the keypad.
    */
   const activateKeypad = () => {
+    editAmount();
     blurActive();
-    setKeypadActive(true);
   };
-  const deactivateKeypad = () => setKeypadActive(false);
+
+  function browseEntry(event: MouseEvent<HTMLElement>) {
+    const target = event.target;
+    if (saving.current || !(target instanceof Element) ||
+        target.closest('input, label, .entry-date-value, .entry-amount, .entry-keypad, .entry-savebar')) return;
+    if (target.closest('a')) {
+      // An in-app accounts link suspends the sheet. Resume its draft in browse mode.
+      if (event.defaultPrevented) setKeyboard('idle');
+      return;
+    }
+    if (keyboard !== 'idle' || document.activeElement !== idleEditor.current) {
+      requestKeyboard('idle');
+    }
+  }
 
   function openDatePicker(event: MouseEvent<HTMLInputElement>) {
     // Closing on focus moves the scroll area before Android finishes the tap.
@@ -649,33 +655,14 @@ export default function QuickEntryScreen({
       if (typeof event.currentTarget.showPicker === 'function') {
         event.currentTarget.showPicker();
         event.preventDefault();
-        deactivateKeypad();
+        setKeyboard('date');
         return;
       }
     } catch {
       // Keep native click behavior if this browser rejects showPicker().
     }
-    if (keypadActive) window.requestAnimationFrame(deactivateKeypad);
+    window.requestAnimationFrame(() => setKeyboard('date'));
   }
-
-  // Only show the fade while there is more content below. A sheet whose fields
-  // already fit (e.g. 转账) must not end with a grey band over its last row.
-  useEffect(() => {
-    const element = fieldsRef.current;
-    if (element === null) return;
-    const measure = () => {
-      setFieldsOverflow(element.scrollHeight - element.scrollTop - element.clientHeight > 4);
-    };
-    measure();
-    element.addEventListener('scroll', measure, { passive: true });
-    const observer =
-      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
-    observer?.observe(element);
-    return () => {
-      element.removeEventListener('scroll', measure);
-      observer?.disconnect();
-    };
-  }, [active, data, direction, subCategories.length, tagOpen, projectId, categoryId, date, errorText, tagError, keypadActive]);
 
   const clearProblem = (field: keyof QuickEntryProblems) => {
     setProblems(previous => (previous[field] ? { ...previous, [field]: false } : previous));
@@ -683,8 +670,6 @@ export default function QuickEntryScreen({
 
   const changeDirection = (next: EntryDirection) => {
     if (next === direction) return;
-    blurActive();
-    setKeypadActive(true);
     setDirection(next);
     // The fields on screen change with the kind; an error about the previous
     // layout would be stale, so clear it instead of carrying it over.
@@ -775,8 +760,9 @@ export default function QuickEntryScreen({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (db === null || data === null || submitting || leaveFor !== null || transferNeedsAccounts) return;
+    if (db === null || data === null || saving.current || confirmLeave || transferNeedsAccounts) return;
 
+    saving.current = true;
     setSubmitting(true);
     try {
       const liveAccount = (id: string) => data.accounts.some(account => account.id === id) ? id : '';
@@ -810,6 +796,7 @@ export default function QuickEntryScreen({
     } catch (reason) {
       setErrorText(`保存失败：${reason instanceof Error ? reason.message : String(reason)}`);
     } finally {
+      saving.current = false;
       setSubmitting(false);
     }
   };
@@ -817,13 +804,14 @@ export default function QuickEntryScreen({
   const entrySheet = (
     <Sheet
       variant="entry"
-      open={active && leaveFor === null}
+      panelClassName={keypadActive ? 'quick-entry-sheet' : 'quick-entry-sheet quick-entry-sheet--no-keypad'}
+      open={active && !confirmLeave}
       titleId="entry-sheet-title"
       onClose={exit.requestLeave}
       canClose={() => exit.canLeave}
       scrimDismiss={exit.canLeave}
       initialFocus="panel"
-      restoreFocus={() => active && leaveFor === null}
+      restoreFocus={() => active && !confirmLeave}
       focusableFilter={element => element.offsetParent !== null}
     >
         <div className="entry-sheet__grab" aria-hidden="true" />
@@ -831,7 +819,7 @@ export default function QuickEntryScreen({
           <h1 className="sr-only" id="entry-sheet-title">
             随手记
           </h1>
-          <div className="entry-seg" role="group" aria-label="记账类型">
+          <div className="entry-seg" role="group" aria-label="记账类型" onClick={browseEntry}>
             {DIRECTIONS.map(option => (
               <button
                 key={option.value}
@@ -856,7 +844,9 @@ export default function QuickEntryScreen({
           </button>
         </header>
 
-        <form className="entry-form" onSubmit={handleSubmit}>
+        <form className="entry-form" onSubmit={handleSubmit} onClick={browseEntry} data-keyboard={keyboard}>
+          {android && <div ref={idleEditor} className="entry-idle-editor" contentEditable="plaintext-only"
+            tabIndex={-1} aria-hidden="true" onInput={event => { event.currentTarget.textContent = ''; }} />}
           {data === null && (
             <p
               className="entry-loadstate"
@@ -901,7 +891,16 @@ export default function QuickEntryScreen({
           )}
 
           <div className="entry-fields-wrap">
-            <div className="entry-fields" ref={fieldsRef}>
+            <div className="entry-fields">
+            <div className="entry-fields-main">
+              <div className="entry-group entry-group--note">
+                <label className="sr-only" htmlFor="add-note">备注</label>
+                <EntryIcon name="note" />
+                <input id="add-note" className="entry-note" type="text" value={note}
+                  placeholder="添加备注" autoComplete="off" onFocus={() => setKeyboard('text')}
+                  onClick={() => requestKeyboard('text')}
+                  onChange={event => changeNote(event.target.value)} />
+              </div>
             {!isTransfer && data !== null && data.accounts.length === 0 && (
               <div className="entry-noacc">
                 <span>无可用账户</span>
@@ -915,7 +914,7 @@ export default function QuickEntryScreen({
               !transferNeedsAccounts && <>
                 <div className="entry-group">
                   <div className="entry-group__head">
-                    <span>从</span>
+                    <span>转出账户</span>
                     {problems.fromAccountInvalid && <span className="entry-group__error">请选择</span>}
                   </div>
                   <div className="entry-chips">
@@ -935,7 +934,7 @@ export default function QuickEntryScreen({
                 </div>
                 <div className="entry-group">
                   <div className="entry-group__head">
-                    <span>到</span>
+                    <span>转入账户</span>
                     {problems.toAccountInvalid ? (
                       <span className="entry-group__error">请选择</span>
                     ) : problems.sameAccount ? (
@@ -994,9 +993,9 @@ export default function QuickEntryScreen({
                 </div>
 
                 {subCategories.length > 0 && (
-                  <div className="entry-group">
+                  <div className="entry-group entry-group--subcategories" role="group" aria-label="细分（可不选）">
                     <div className="entry-group__head">
-                      <span>细分（可不选）</span>
+                      <span>细分</span>
                     </div>
                     <div className={categoryRowClass} ref={subCategoryRowRef} id="entry-sub-categories">
                       <button
@@ -1045,11 +1044,27 @@ export default function QuickEntryScreen({
                   </div>
                 </div>
 
-                <div className="entry-group">
-                  <div className="entry-group__head">
-                    <span>标签</span>
-                    {tagError !== null && <span className="entry-group__error">{tagError}</span>}
-                  </div>
+              </>
+            )}
+
+            {!isTransfer && (
+              <div className="entry-optional">
+                <div className="entry-optional-controls">
+                  <button type="button" aria-expanded={tagPickerOpen} aria-controls="quick-entry-tags"
+                    onClick={() => { setTagPickerOpen(open => !open); if (knownTags.length === 0 && !tagPickerOpen) setTagOpen(true); }}>
+                    <EntryIcon name="tag" />
+                    <span>{tagIds.length > 0 ? `标签 · ${tagIds.length}` : '添加标签'}</span>
+                    <EntryIcon name="plus" />
+                  </button>
+                  <button type="button" aria-expanded={projectPickerOpen} aria-controls="quick-entry-projects"
+                    onClick={() => setProjectPickerOpen(open => !open)}>
+                    <EntryIcon name="project" />
+                    <span>{activeProjects.find(project => project.id === projectId)?.name ?? '选择项目'}</span>
+                    <EntryIcon name="down" />
+                  </button>
+                </div>
+                <div className="entry-group" id="quick-entry-tags" hidden={!tagPickerOpen}>
+                  {tagError !== null && <p className="entry-group__error" role="alert">{tagError}</p>}
                   <div className="entry-chips" ref={tagRowRef}>
                     {knownTags.map(tag => (
                       <button
@@ -1086,7 +1101,8 @@ export default function QuickEntryScreen({
                         enterKeyHint="done"
                         value={newTag}
                         disabled={creatingTag}
-                        onFocus={deactivateKeypad}
+                        onFocus={() => setKeyboard('text')}
+                        onClick={() => requestKeyboard('text')}
                         onChange={event => {
                           setNewTag(event.target.value);
                           setTagError(null);
@@ -1111,17 +1127,14 @@ export default function QuickEntryScreen({
                   )}
                 </div>
 
-                <div className="entry-group">
-                  <div className="entry-group__head">
-                    <span>项目</span>
-                    </div>
+                <div className="entry-group" id="quick-entry-projects" hidden={!projectPickerOpen}>
                     <div className="entry-chips">
                       <button
                         type="button"
                         className={chipClass(projectId === null, true)}
                         data-project-clear="true"
                         aria-pressed={projectId === null}
-                        onClick={() => changeProject(null)}
+                        onClick={() => { changeProject(null); setProjectPickerOpen(false); }}
                       >
                         不归项目
                       </button>
@@ -1132,90 +1145,40 @@ export default function QuickEntryScreen({
                           className={chipClass(projectId === project.id, true)}
                           data-project-id={project.id}
                           aria-pressed={projectId === project.id}
-                          onClick={() => changeProject(project.id)}
+                          onClick={() => { changeProject(project.id); setProjectPickerOpen(false); }}
                         >
                           {project.name}
                         </button>
                       ))}
                     </div>
                   </div>
-              </>
+              </div>
             )}
-
-            <div className="entry-group">
-              <div className="entry-group__head">
-                <span>日期</span>
+            <div className="entry-date-primary">
+              <div className="entry-date-pill">
+                <button type="button" className="entry-date-step" aria-label="前一天"
+                  onClick={() => changeDate(shiftDayISO(date, -1))}><EntryIcon name="back" /></button>
+                <div className="entry-date-value">
+                  <span aria-hidden="true">
+                    <EntryIcon name="date" />
+                    {date === today ? `今天 · ${formatMonthDay(date)}`
+                      : `${date.slice(0, 4) === today.slice(0, 4) ? '' : `${date.slice(0, 4)}年`}${formatMonthDay(date)}`}
+                  </span>
+                  <input id="add-date" className="entry-date" type="date" value={date} max={today}
+                    aria-label="日期" aria-describedby={dateHint === null ? undefined : 'add-date-hint'}
+                    onClick={openDatePicker}
+                    onChange={(event: ChangeEvent<HTMLInputElement>) => {
+                      changeDate(event.target.value);
+                      if (keyboard === 'date') setKeyboard('idle');
+                    }} />
+                </div>
+                <button type="button" className="entry-date-step" aria-label="后一天" disabled={date >= today}
+                  onClick={() => changeDate(shiftDayISO(date, 1))}><EntryIcon name="next" /></button>
               </div>
-              <div className="entry-date-row">
-                {quickDates.map(option => (
-                  <button
-                    key={option.label}
-                    type="button"
-                    className={chipClass(date === option.value, true)}
-                    data-date={option.value}
-                    aria-pressed={date === option.value}
-                    onClick={() => changeDate(option.value)}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-                <input
-                  id="add-date"
-                  className="entry-date"
-                  type="date"
-                  value={date}
-                  max={today}
-                  aria-label="日期"
-                  aria-describedby={dateHint === null ? undefined : 'add-date-hint'}
-                  onClick={openDatePicker}
-                  onChange={(event: ChangeEvent<HTMLInputElement>) =>
-                    changeDate(event.target.value)
-                  }
-                />
-              </div>
-              {dateHint !== null && (
-                <p className="entry-date-hint" id="add-date-hint">
-                  {dateHint}
-                </p>
-              )}
+              {dateHint !== null && <p className="entry-date-hint" id="add-date-hint">{dateHint}</p>}
             </div>
-
-            <div className="entry-group entry-group--note">
-              <label className="entry-label" htmlFor="add-note">
-                备注
-              </label>
-              <input
-                id="add-note"
-                className="entry-note"
-                type="text"
-                value={note}
-                placeholder="备注（可不填）"
-                autoComplete="off"
-                onFocus={deactivateKeypad}
-                onChange={(event: ChangeEvent<HTMLInputElement>) => changeNote(event.target.value)}
-              />
             </div>
-
-            <Link
-              className="entry-ledger-link"
-              to="/ledger"
-              aria-disabled={exit.canLeave ? undefined : true}
-              tabIndex={exit.canLeave ? undefined : -1}
-              onClick={event => {
-                if (!exit.canLeave) {
-                  event.preventDefault();
-                  return;
-                }
-                if (isPlainLinkClick(event)) {
-                  event.preventDefault();
-                  requestLeave('ledger');
-                }
-              }}
-            >
-              记错了？去流水里改
-            </Link>
             </div>
-            {fieldsOverflow && <div className="entry-fade" aria-hidden="true" />}
           </div>
 
           {keypadActive ? (
@@ -1245,13 +1208,13 @@ export default function QuickEntryScreen({
   return (
     <>
       {entrySheet}
-      {active && leaveFor !== null && (
+      {active && confirmLeave && (
         <Sheet
           className="entry-draft-sheet"
           titleId="entry-draft-title"
           title="保留这笔草稿？"
           initialFocus="last"
-          onClose={() => setLeaveFor(null)}
+          onClose={() => setConfirmLeave(false)}
         >
           <p className="sheet__text">本次打开应用期间，重新打开随手记可以接着填写。</p>
           <button className="sheet__primary" type="button" onClick={() => finishLeaving(true)}>
@@ -1260,7 +1223,7 @@ export default function QuickEntryScreen({
           <button className="sheet__danger" type="button" onClick={() => finishLeaving(false)}>
             放弃草稿
           </button>
-          <button className="sheet__secondary" type="button" onClick={() => setLeaveFor(null)}>
+          <button className="sheet__secondary" type="button" onClick={() => setConfirmLeave(false)}>
             继续填写
           </button>
         </Sheet>

@@ -1,7 +1,9 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
-import type { ChangeEvent, FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { AmountText } from '../components/AmountText';
+import { AmountText, formatCentsDisplay } from '../components/AmountText';
+import { EntryIcon } from '../components/EntryIcon';
+import { TxnEditBasics, TxnEditNote } from './TxnEditBasics';
 import { TransferEditForm } from './TransferEditForm';
 import {
   AmountKeypad,
@@ -310,6 +312,7 @@ export default function TxnEditScreen() {
   const [problems, setProblems] = useState<TxnEditProblems>(noProblems);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const saving = useRef(false);
   const [keypadOpen, setKeypadOpen] = useState(false);
 
   const leaveEdit = () => {
@@ -411,8 +414,9 @@ export default function TxnEditScreen() {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (db === null || row === null || busy) return;
+    if (db === null || row === null || busy || saving.current) return;
 
+    saving.current = true;
     setBusy(true);
     try {
       const result = await commitTxnEdit(db, row, {
@@ -436,6 +440,7 @@ export default function TxnEditScreen() {
     } catch (reason) {
       setErrorText(`保存失败：${reason instanceof Error ? reason.message : String(reason)}`);
     }
+    saving.current = false;
     setBusy(false);
   };
 
@@ -462,7 +467,7 @@ export default function TxnEditScreen() {
             }
           }}
         >
-          ‹
+          <EntryIcon name="back" />
         </Link>
         <h1>{row?.direction === 'transfer' ? '转账详情' : '编辑流水'}</h1>
         {row !== null && row.direction !== 'transfer' && (
@@ -497,34 +502,33 @@ export default function TxnEditScreen() {
       ) : (
         <form className="add-form" onSubmit={handleSubmit}>
           {row.direction === 'adjust' ? (
-            <section className="txn-edit-readonly" aria-label="对账调整">
-              <TxnEditFacts row={row} />
-              <p className="add-note">这里只能编辑备注。要修正余额，请到「设置 → 账户」对原账户重新对账。</p>
-            </section>
+            <>
+              <section className="txn-edit-readonly" aria-label="对账调整">
+                <TxnEditFacts row={row} />
+                <p className="add-note">这里只能编辑备注。要修正余额，请到「设置 → 账户」对原账户重新对账。</p>
+              </section>
+              <div className="txn-edit-card">
+                <TxnEditNote id="edit-note" value={note} busy={busy} onChange={changeNote} />
+              </div>
+            </>
           ) : (
             <>
-              <div className="add-field add-field--amount">
-                <span className="add-label">金额</span>
-                <button
-                  id="edit-amount"
-                  className="txn-amount-button"
-                  type="button"
-                  data-amount-open
-                  aria-label={`金额 ${formatAmountDraft(amount)}`}
-                  aria-invalid={problems.amountInvalid ? 'true' : undefined}
-                  onClick={() => setKeypadOpen(true)}
-                >
-                  {formatAmountDraft(amount)}
-                </button>
-              </div>
+              <TxnEditBasics amountId="edit-amount" noteId="edit-note" note={note}
+                date={row.occurredDate} busy={busy} onNoteChange={changeNote}
+                amount={
+                  <button id="edit-amount" className="txn-amount-button" type="button"
+                    data-amount-open disabled={busy}
+                    aria-label={`金额 ${amountEdit === null ? formatCentsDisplay(Math.abs(row.amountCents)) : formatAmountDraft(amount)}`}
+                    aria-invalid={problems.amountInvalid ? 'true' : undefined}
+                    onClick={() => setKeypadOpen(true)}>
+                    {amountEdit === null ? formatCentsDisplay(Math.abs(row.amountCents)) : formatAmountDraft(amount)}
+                  </button>
+                } />
 
-              <p className="txn-edit-date">
-                日期：<time dateTime={row.occurredDate}>{row.occurredDate}</time>（不可修改）
-              </p>
-
+              <div className="txn-edit-card txn-edit-classification">
               <div className="entry-group">
                 <div className="entry-group__head">
-                  <span>分类</span>
+                  <span><EntryIcon name="category" />分类</span>
                 </div>
                 <div className="entry-chips entry-chips--wrap">
                   {topCategories.map(category => (
@@ -544,7 +548,7 @@ export default function TxnEditScreen() {
                 </div>
               </div>
               {selectedTop && (subCategories.length > 0 || selectedCategory?.parentId === selectedTop.id) && (
-                <div className="entry-group" role="group" aria-labelledby="edit-subcategory-heading">
+                <div className="entry-group txn-edit-choice txn-edit-subcategories" role="group" aria-labelledby="edit-subcategory-heading">
                   <div className="entry-group__head">
                     <span id="edit-subcategory-heading">细分 · {selectedTop.name}</span>
                   </div>
@@ -580,9 +584,9 @@ export default function TxnEditScreen() {
                 </p>
               )}
 
-              <div className="entry-group">
+              <div className="entry-group txn-edit-choice">
                 <div className="entry-group__head">
-                  <span>账户</span>
+                  <span><EntryIcon name="account" />账户</span>
                 </div>
                 <div className="entry-chips entry-chips--wrap">
                   {accounts.map(option => (
@@ -601,9 +605,11 @@ export default function TxnEditScreen() {
                 </div>
               </div>
 
-              <div className="entry-group">
+              </div>
+              <div className="txn-edit-card txn-edit-extras">
+              <div className="entry-group txn-edit-choice">
                 <div className="entry-group__head">
-                  <span>标签</span>
+                  <span><EntryIcon name="tag" />标签</span>
                 </div>
                 <div className="entry-chips entry-chips--wrap">
                   {tagOptions.length === 0 ? (
@@ -633,9 +639,9 @@ export default function TxnEditScreen() {
 
               {(row.direction === 'expense' || row.direction === 'income') && (
                 <>
-                  <div className="entry-group">
+                  <div className="entry-group txn-edit-choice">
                     <div className="entry-group__head">
-                      <span>项目</span>
+                      <span><EntryIcon name="project" />项目</span>
                     </div>
                     <div className="entry-chips entry-chips--wrap">
                       <button
@@ -672,7 +678,7 @@ export default function TxnEditScreen() {
 
               {row.direction === 'expense' && (
                 <div className="txn-edit-fixed">
-                  <span className="add-label">固定支出</span>
+                  <span className="add-label"><EntryIcon name="fixed" />固定支出</span>
                   {/* A plain on/off control on the right: no status word, no
                       paragraph underneath. The thumb's position says the state. */}
                   <button
@@ -695,25 +701,9 @@ export default function TxnEditScreen() {
                 </div>
               )}
 
+              </div>
             </>
           )}
-
-          <div className="txn-edit-note">
-            <label className="add-label" htmlFor="edit-note">
-              备注
-            </label>
-            <input
-              id="edit-note"
-              className="txn-edit-note__input"
-              type="text"
-              autoComplete="off"
-              placeholder="备注（可不填）"
-              value={note}
-              onChange={(event: ChangeEvent<HTMLInputElement>) =>
-                changeNote(event.target.value)
-              }
-            />
-          </div>
 
           {errorText !== null && (
             <p className="add-note add-note--error" role="alert">

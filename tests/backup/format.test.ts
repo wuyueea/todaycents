@@ -137,7 +137,7 @@ describe('backup copy', () => {
   it('states where the automatic before-copy will go before the owner confirms', () => {
     expect(plannedCopyNote('Books')).toBe('这一份会存到「Books」文件夹。');
     expect(plannedCopyNote(null)).toBe(
-      '还没有可写的文件夹，这一份只会放进应用缓存，系统可能清理；要留住它，请先到「设置 › 存储」允许访问。'
+      '还没有可写的文件夹，这一份只会放进应用缓存，系统可能清理；要留住它，请先到「设置 › 存储与数据」允许访问。'
     );
   });
 

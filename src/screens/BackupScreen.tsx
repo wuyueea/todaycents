@@ -24,6 +24,7 @@ import { AUTO_BEFORE_CACHE_LIMIT, cachedBackups, deviceFileWriter } from '../bac
 import type { CachedBackup } from '../backup/device';
 import { deviceFolder } from '../storage/folder';
 import { Sheet } from '../components/Sheet';
+import { SettingsIcon } from '../components/SettingsIcon';
 import { CachedFileList, useCachedFileFocus } from '../components/CachedFileList';
 import type { CachedFileListProps } from '../components/CachedFileList';
 import { ExportResultPanel } from '../components/ExportResultPanel';
@@ -525,12 +526,14 @@ export default function BackupScreen() {
     <div className="backup-screen backup-screen--v1">
       <header className="settings-header">
         <Link className="add-back" to="/settings" aria-label="返回设置">
-          ‹
+          <SettingsIcon name="back" />
         </Link>
         <h1>备份与恢复</h1>
       </header>
 
-      <section className="backup-state" aria-label={LAST_BACKUP_LABEL}>
+      <section className="backup-state backup-state--confirmed" aria-label={LAST_BACKUP_LABEL}>
+        <span className="settings-row__icon"><SettingsIcon name="backup" /></span>
+        <div>
         <p className="backup-state__label">{LAST_BACKUP_LABEL}</p>
         <p className="backup-state__value">{lastTitle}</p>
         {metaLine !== null && (
@@ -539,6 +542,7 @@ export default function BackupScreen() {
             <p className="backup-state__meta">{TXN_ROW_COUNT_NOTE}</p>
           </>
         )}
+        </div>
       </section>
 
       {data?.restoreMeta && (
@@ -552,7 +556,7 @@ export default function BackupScreen() {
       <div className="backup-actions">
         <section className="backup-action-card">
           <h2>导出备份</h2>
-          <p>生成一份 .ledger 文件，可以保存到本机或分享出去。</p>
+          <p>生成 .ledger 文件，可保存到本机或通过系统分享。</p>
           <button
             className="backup-button backup-button--primary"
             type="button"
@@ -573,7 +577,7 @@ export default function BackupScreen() {
 
         <section className="backup-action-card">
           <h2>从文件恢复</h2>
-          <p>选择备份文件；确认后会整体替换当前账本，导入前会先留一份当前备份。</p>
+          <p>确认后会整体替换当前账本，导入前会先备份。</p>
           <button
             className="backup-button backup-button--secondary"
             type="button"

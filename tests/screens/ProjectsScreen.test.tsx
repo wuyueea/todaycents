@@ -178,19 +178,21 @@ describe('ProjectsScreen', () => {
     const html = renderScreen();
 
     expect(html).toMatch(/<h1[^>]*>项目<\/h1>/);
-    expect(html).toContain('2 个进行中');
+    expect(html).toContain('进行中');
     // The page explains nothing about the model; the numbers speak.
     expect(html).not.toContain('另一根轴');
 
     const trip = rowBlock(html, 'p-trip');
     expect(trip).toContain('国庆去成都');
-    expect(trip).toContain('23 笔 · 已花 1,842.60');
-    expect(trip).toContain('预算 2,000.00 · 已用 1,842.60');
+    expect(trip).toContain('23 笔');
+    expect(trip).toContain('1,842.60');
+    expect(trip).toMatch(/预算 <strong[^>]*>2,000\.00<\/strong>/);
     expect(trip).toMatch(/<progress[^>]*value="184260"[^>]*max="200000"/);
     expect(trip).toContain('href="/settings/projects/p-trip"');
 
     const move = rowBlock(html, 'p-move');
-    expect(move).toContain('3 笔 · 已花 39.00');
+    expect(move).toContain('3 笔');
+    expect(move).toContain('39.00');
     // No budget means no meter at all.
     expect(move).not.toContain('<progress');
 
@@ -200,8 +202,9 @@ describe('ProjectsScreen', () => {
     );
     expect(html).toContain('已归档');
     const archived = rowBlock(html, 'p-phone');
-    expect(archived).toContain('class="project-row project-row--archived"');
-    expect(archived).toContain('12 笔 · 已花 2,199.00');
+    expect(archived).toContain('class="project-card project-row--archived"');
+    expect(archived).toContain('12 笔');
+    expect(archived).toMatch(/已花 <strong[^>]*>2,199\.00<\/strong>/);
     expect(archived).toContain('href="/settings/projects/p-phone"');
   });
 
@@ -218,9 +221,10 @@ describe('ProjectsScreen', () => {
     store.error = null;
     const html = renderScreen();
 
-    expect(html).toContain('预算 1,000.00 · 已用 1,200.00');
+    expect(html).toMatch(/预算 <strong[^>]*>1,000\.00<\/strong>/);
     expect(html).toContain('project-progress project-progress--over');
-    expect(html).toContain('4 笔 · 已花 1,200.00');
+    expect(html).toContain('4 笔');
+    expect(html).toMatch(/已花 <strong[^>]*>1,200\.00<\/strong>/);
   });
 
   it('offers the create form with name required and budget optional', () => {

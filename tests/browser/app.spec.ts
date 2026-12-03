@@ -67,10 +67,10 @@ test.beforeEach(async ({ page }) => {
   // Fail even if an error is otherwise hidden behind a successful assertion.
   page.on('pageerror', error => { throw error; });
   // Keep dates deterministic without freezing timers. Jan 1 also makes the
-  // yesterday shortcut exercise both a month and a year boundary on every run.
+  // previous-day arrow exercise both a month and a year boundary on every run.
   await page.clock.setFixedTime(new Date('2026-01-01T12:00:00+08:00'));
   await page.goto('/');
-  await expect(page.getByText('今天还没有一笔。', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '今天还没有一笔', exact: true })).toBeVisible();
   await expect(page.getByText('正在加载数据…', { exact: true })).toHaveCount(0);
 });
 
@@ -128,7 +128,7 @@ test('expands quick-entry categories and reveals the selected parent and child w
   await expect(lastChild).toBeInViewport({ ratio: 0.99 });
 
   for (const key of '6.5') await entry.locator(`.entry-key[data-key="${key}"]`).click();
-  await entry.getByRole('button', { name: '昨天', exact: true }).click();
+  await entry.getByRole('button', { name: '前一天', exact: true }).click();
   await note.fill('分类展开草稿');
   await more.click();
   await expect(less).toHaveAttribute('aria-expanded', 'true');
@@ -172,6 +172,7 @@ test('expands quick-entry categories and reveals the selected parent and child w
 test('explains both keypad limits in quick entry and saves the retained amount', async ({ page }) => {
   await openEntry(page, '1234567');
   const entry = page.getByRole('dialog', { name: '随手记', exact: true });
+  await entry.getByRole('button', { name: '金额 −1,234,567', exact: true }).tap();
   const keypad = entry.getByRole('group', { name: '数字键盘', exact: true });
   const limit = keypad.getByRole('status');
   const press = (key: string) => keypad.locator(`[data-key="${key}"]`).click();
@@ -237,7 +238,65 @@ test('keeps the allowed zero and resets the limit message in the edit keypad', a
   expect(await sql(page, 'SELECT amount_cents FROM txn')).toEqual([{ amount_cents: -251 }]);
 });
 
-test('opens the date picker on the first tap and gives a large date its own row', async ({ page }) => {
+test('touches the edit pencil centers and keeps a seven-digit amount on one line at 150% text', async ({ page }) => {
+  const { width } = page.viewportSize()!;
+  await page.setViewportSize({ width, height: 804 });
+  await sql(page, `
+    WITH fixture(id, account, amount, direction, pair) AS (VALUES
+      ('pencil-expense','微信',-999999999,'expense',NULL),
+      ('pencil-income','银行卡',999999999,'income',NULL),
+      ('pencil-out','银行卡',-999999999,'transfer','pencil-pair'),
+      ('pencil-in','支付宝',999999999,'transfer','pencil-pair'))
+    INSERT INTO txn (id, occurred_date, account_id, amount_cents, direction, transfer_group_id, created_at)
+    SELECT fixture.id, '2026-01-01', account.id, amount, direction, pair, '2026-01-01T03:00:00Z'
+    FROM fixture JOIN account ON account.name = fixture.account
+  `);
+
+  async function touchPencil(row: Locator) {
+    const icon = (await row.locator('.entry-icon').last().boundingBox())!;
+    await page.touchscreen.tap(icon.x + icon.width / 2, icon.y + icon.height / 2);
+  }
+
+  for (const id of ['expense', 'income', 'out']) {
+    await page.goto(`/?verify-edit=${id}#/txn/pencil-${id}`);
+    const card = page.locator('.txn-edit-basics');
+    const amountRow = card.locator('.txn-edit-line--amount');
+    const amount = amountRow.getByRole('button', { name: '金额 9,999,999.99', exact: true });
+    const noteRow = card.locator('.txn-edit-note');
+    const note = noteRow.getByRole('textbox', { name: '备注', exact: true });
+    const save = page.getByRole('button', { name: id === 'out' ? '保存修改' : '保存', exact: true });
+    const keypad = page.getByRole('dialog', { name: '金额键盘', exact: true });
+    await expect(amount).toBeVisible();
+    await page.evaluate(() => document.fonts.ready.then(() => true));
+
+    for (const scale of [100, 150]) {
+      const css = await page.addStyleTag({ content: `html { font-size: ${scale}%; }` });
+      expect(await amount.evaluate(button => {
+        const range = document.createRange();
+        range.selectNodeContents(button);
+        const value = range.getBoundingClientRect();
+        const icon = button.parentElement!.querySelector('svg')!.getBoundingClientRect();
+        return {
+          lines: range.getClientRects().length,
+          fits: value.left >= button.getBoundingClientRect().left && value.right < icon.left,
+        };
+      })).toEqual({ lines: 1, fits: true });
+      await expect(card.locator('button, input, [tabindex]')).toHaveCount(2);
+      await touchPencil(amountRow);
+      await expect(keypad).toHaveCount(1);
+      await keypad.getByRole('button', { name: '完成', exact: true }).tap();
+      await expect(keypad).toHaveCount(0);
+      await touchPencil(noteRow);
+      await expect(note).toBeFocused();
+      await expect(save).toBeInViewport({ ratio: 1 });
+      await note.blur();
+      await css.evaluate(style => style.parentNode?.removeChild(style));
+    }
+    await noHorizontalOverflow(page);
+  }
+});
+
+test('opens the date picker on the first tap and fits the enlarged date between both arrows', async ({ page }) => {
   await openEntry(page, '8.25');
   const entry = page.getByRole('dialog', { name: '随手记' });
   const date = entry.getByLabel('日期', { exact: true });
@@ -250,8 +309,8 @@ test('opens the date picker on the first tap and gives a large date its own row'
   await expect(date).toHaveAttribute('max', '2026-01-01');
 
   await date.evaluate(input => {
-    const dateRow = input.closest('.entry-date-row')!;
-    for (const element of dateRow.querySelectorAll<HTMLElement>('button, input')) {
+    const dateRow = input.closest('.entry-date-pill')!;
+    for (const element of dateRow.querySelectorAll<HTMLElement>('button, .entry-date-value > span')) {
       element.style.fontSize = `${parseFloat(getComputedStyle(element).fontSize) * 1.3}px`;
     }
     (input as HTMLInputElement).showPicker = function () {
@@ -264,17 +323,12 @@ test('opens the date picker on the first tap and gives a large date its own row'
   await expect(date).toBeInViewport();
   const fits = await date.evaluate(input => {
     const dateField = input as HTMLInputElement;
-    const dateRow = dateField.parentElement!;
+    const dateRow = dateField.closest('.entry-date-pill')!;
     const dateBounds = dateField.getBoundingClientRect();
-    const chipsBottom = Math.max(...Array.from(dateRow.querySelectorAll('button'),
-      chip => chip.getBoundingClientRect().bottom));
-    const probe = dateField.cloneNode() as HTMLInputElement;
-    probe.removeAttribute('id');
-    Object.assign(probe.style, { position: 'absolute', visibility: 'hidden', inlineSize: 'max-content', maxInlineSize: 'none' });
-    dateRow.append(probe);
-    const naturalWidth = probe.getBoundingClientRect().width;
-    probe.remove();
-    return dateBounds.top >= chipsBottom && dateBounds.width >= naturalWidth && dateBounds.height >= 44;
+    const [previous, next] = [...dateRow.querySelectorAll('button')].map(button => button.getBoundingClientRect());
+    const display = dateField.previousElementSibling!;
+    return previous.right <= dateBounds.left && next.left >= dateBounds.right &&
+      display.scrollWidth <= display.clientWidth && dateBounds.height >= 44;
   });
   expect(fits).toBe(true);
   await noHorizontalOverflow(page);
@@ -299,6 +353,159 @@ test('opens the date picker on the first tap and gives a large date its own row'
   ]);
 });
 
+test('switches directly from the quick-entry amount to browsing in all three entry types', async ({ page }) => {
+  await sql(page, "INSERT INTO tag (id,name) VALUES ('browse-tag','复验标签')");
+  await sql(page, "INSERT INTO project (id,name,created_at) VALUES ('browse-project','复验项目','2026-01-01T01:00:00Z')");
+  const { width } = page.viewportSize()!;
+  await page.setViewportSize({ width, height: 804 });
+  await page.getByRole('link', { name: '记一笔', exact: true }).tap();
+  const entry = page.getByRole('dialog', { name: '随手记' });
+  const form = entry.locator('form');
+  const keypad = entry.getByRole('group', { name: '数字键盘', exact: true });
+  const amount = entry.getByRole('button', { name: /^金额 / });
+  const note = entry.getByRole('textbox', { name: '备注', exact: true });
+  await expect(form).toHaveAttribute('data-keyboard', 'amount');
+  for (const digit of ['1', '2']) await keypad.getByRole('button', { name: digit, exact: true }).tap();
+  await expect(amount).toHaveAccessibleName('金额 −12');
+  await expect(keypad).toHaveCount(1);
+
+  for (const direction of ['支出', '收入', '转账']) {
+    await entry.getByRole('button', { name: direction, exact: true }).tap();
+    await amount.tap();
+    await expect(keypad).toHaveCount(1);
+    const account = direction === '转账'
+      ? entry.locator('[data-from-account-id]').filter({ hasText: '银行卡' })
+      : entry.getByRole('button', { name: '银行卡', exact: true });
+    await account.tap();
+    await expect(account).toHaveAttribute('aria-pressed', 'true');
+    await expect(form).toHaveAttribute('data-keyboard', 'idle');
+    await expect(keypad).toHaveCount(0);
+    await expect(note).toHaveValue('');
+
+    const browse = direction === '转账' ? [
+      entry.locator('[data-to-account-id]').filter({ hasText: '支付宝' }),
+    ] : [
+      entry.locator('#entry-top-categories button').first(),
+      entry.locator('button[aria-controls="quick-entry-tags"]'),
+      entry.getByRole('button', { name: '复验标签', exact: true }),
+      entry.locator('button[aria-controls="quick-entry-tags"]'),
+      entry.locator('button[aria-controls="quick-entry-projects"]'),
+      entry.locator('#quick-entry-projects').getByRole('button', { name: '复验项目', exact: true }),
+    ];
+    for (const control of [...browse, entry.getByRole('button', { name: '前一天', exact: true })]) {
+      await amount.tap();
+      await expect(keypad).toHaveCount(1);
+      await control.tap();
+      await expect(form).toHaveAttribute('data-keyboard', 'idle');
+      await expect(keypad).toHaveCount(0);
+    }
+    await expect(amount).toHaveAccessibleName(direction === '支出' ? '金额 −12' : '金额 12');
+    await expect(entry.getByRole('button', { name: '保存', exact: true })).toBeInViewport({ ratio: 1 });
+  }
+
+  await amount.tap();
+  await entry.getByRole('button', { name: '支出', exact: true }).tap();
+  await expect(form).toHaveAttribute('data-keyboard', 'idle');
+  await amount.tap();
+  await page.setViewportSize({ width, height: 550 });
+  const fields = entry.locator('.entry-fields');
+  await fields.evaluate(element => element.scrollTop = 0);
+  const box = (await fields.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 350);
+  await expect.poll(() => fields.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  await expect(form).toHaveAttribute('data-keyboard', 'amount');
+  await keypad.getByRole('button', { name: '3', exact: true }).tap();
+  await expect(amount).toHaveAccessibleName('金额 −123');
+});
+
+test('switches the quick-entry keyboards on touch and exposes only the date capsule', async ({ page }) => {
+  const { width } = page.viewportSize()!;
+  await page.setViewportSize({ width, height: 804 });
+  await page.getByRole('link', { name: '记一笔', exact: true }).tap();
+  const entry = page.getByRole('dialog', { name: '随手记' });
+  const form = entry.locator('form');
+  const note = entry.getByRole('textbox', { name: '备注', exact: true });
+  const amount = entry.getByRole('button', { name: /^金额 / });
+  const keypad = entry.getByRole('group', { name: '数字键盘', exact: true });
+  const save = entry.getByRole('button', { name: '保存', exact: true });
+  const date = entry.getByLabel('日期', { exact: true });
+
+  for (const direction of ['支出', '收入', '转账']) {
+    await entry.getByRole('button', { name: direction, exact: true }).tap();
+    await amount.tap();
+    await expect(keypad).toHaveCount(1);
+    await expect(form).toHaveAttribute('data-keyboard', 'amount');
+    await note.tap();
+    await expect(note).toBeFocused();
+    await note.fill('键盘切换复核');
+    await expect(keypad).toHaveCount(0);
+    await expect(form).toHaveAttribute('data-keyboard', 'text');
+    const selection = direction === '转账'
+      ? entry.locator('[data-from-account-id]').first()
+      : entry.getByRole('button', { name: '银行卡', exact: true });
+    await selection.tap();
+    await expect(form).toHaveAttribute('data-keyboard', 'idle');
+    await expect(note).toHaveValue('键盘切换复核');
+    await expect(save).toBeInViewport({ ratio: 1 });
+    await entry.locator('.entry-fields').evaluate(element => { element.scrollTop = element.scrollHeight; });
+    await expect(date).toBeInViewport();
+    expect(await entry.ariaSnapshot()).not.toMatch(/快捷日期|记错了|button "(?:今天|昨天|前天)"/);
+    await expect(entry.getByRole('link', { name: /去流水里改/ })).toHaveCount(0);
+    await date.focus();
+    for (let step = 0; step < 5 && !(await save.evaluate(button => document.activeElement === button)); step += 1) {
+      await page.keyboard.press('Tab');
+      expect(await page.evaluate(() => document.activeElement?.closest('.entry-date-value, .entry-savebar') !== null)).toBe(true);
+    }
+    await expect(save).toBeFocused();
+    await amount.tap();
+    await expect(keypad).toHaveCount(1);
+    await note.tap();
+    await expect(keypad).toHaveCount(0);
+    await expect(note).toBeFocused();
+    await noHorizontalOverflow(page);
+  }
+
+  await entry.getByRole('button', { name: '收起', exact: true }).tap();
+  const draft = page.getByRole('dialog', { name: '保留这笔草稿？' });
+  await expect(draft).toBeVisible();
+  await draft.getByRole('button', { name: '继续填写' }).tap();
+  await expect(form).toHaveAttribute('data-keyboard', 'idle');
+  await expect(note).toHaveValue('键盘切换复核');
+});
+
+test('returns an untouched quick entry to its source and writes selected tags and project once', async ({ page }) => {
+  await sql(page, "INSERT INTO tag (id,name) VALUES ('entry-test-tag','课程资料')");
+  await sql(page, "INSERT INTO project (id,name,created_at) VALUES ('entry-test-project','课程项目','2026-01-01T01:00:00Z')");
+  await page.getByRole('link', { name: '流水', exact: true }).click();
+  const trigger = page.getByRole('link', { name: '记一笔', exact: true });
+  const entry = page.getByRole('dialog', { name: '随手记' });
+  await trigger.click();
+  await expect(page.locator('.ledger-screen')).toBeVisible();
+  await entry.getByRole('button', { name: '收起', exact: true }).click();
+  await expect(entry).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await expect(page.locator('.ledger-screen')).toBeVisible();
+
+  await openEntry(page, '16.50');
+  await entry.getByLabel('备注', { exact: true }).fill('随手记字段复核');
+  await entry.getByRole('button', { name: '添加标签', exact: true }).click();
+  await entry.getByRole('button', { name: '课程资料', exact: true }).click();
+  await entry.getByRole('button', { name: '选择项目', exact: true }).click();
+  await entry.getByRole('button', { name: '课程项目', exact: true }).click();
+  await entry.getByRole('button', { name: '保存', exact: true }).evaluate(button => {
+    const form = (button as HTMLButtonElement).form!;
+    form.requestSubmit();
+    form.requestSubmit();
+  });
+  await expect(entry).toHaveCount(0);
+  await expect(page.locator('.today-card')).toContainText('随手记字段复核');
+  expect(await sql(page, 'SELECT amount_cents, occurred_date, project_id FROM txn')).toEqual([
+    { amount_cents: -1650, occurred_date: '2026-01-01', project_id: 'entry-test-project' },
+  ]);
+  expect(await sql(page, 'SELECT tag_id FROM txn_tag')).toEqual([{ tag_id: 'entry-test-tag' }]);
+});
+
 test('prefills from the last saved expense even when it was backdated', async ({ page }) => {
   const open = page.getByRole('link', { name: '记一笔', exact: true });
   const entry = page.getByRole('dialog', { name: '随手记', exact: true });
@@ -313,7 +520,7 @@ test('prefills from the last saved expense even when it was backdated', async ({
   await entry.locator('.entry-key[data-key="7"]').click();
   await entry.getByRole('button', { name: '交通', exact: true }).click();
   await entry.getByRole('button', { name: '支付宝', exact: true }).click();
-  await entry.getByRole('button', { name: '昨天', exact: true }).click();
+  await entry.getByRole('button', { name: '前一天', exact: true }).click();
   await save.click();
   await expect(entry).toHaveCount(0);
 
@@ -331,16 +538,16 @@ test('prefills from the last saved expense even when it was backdated', async ({
   await expect(entry.getByLabel('日期', { exact: true })).toHaveValue('2026-01-01');
 });
 
-test('keeps the existing yesterday shortcut without changing the today page', async ({ page }) => {
+test('backdates one day with the date arrow without changing the today page', async ({ page }) => {
   await openEntry(page, '8');
   const today = await page.getByLabel('日期', { exact: true }).inputValue();
   expect(today).toBe('2026-01-01');
-  await page.getByRole('button', { name: '昨天', exact: true }).click();
+  await page.getByRole('button', { name: '前一天', exact: true }).click();
   const yesterday = await page.getByLabel('日期', { exact: true }).inputValue();
   expect(yesterday).toBe('2025-12-31');
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await expect(page.getByRole('dialog', { name: '随手记', exact: true })).toHaveCount(0);
-  await expect(page.getByText('今天还没有一笔。', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '今天还没有一笔', exact: true })).toBeVisible();
   expect(await sql(page, 'SELECT occurred_date, amount_cents FROM txn')).toEqual([{ occurred_date: yesterday, amount_cents: -800 }]);
   await page.getByRole('link', { name: '流水', exact: true }).click();
   if (yesterday.slice(0, 7) !== today.slice(0, 7)) {
@@ -367,12 +574,10 @@ test('refreshes Today and the open entry date at local midnight across a year bo
 
   await page.clock.fastForward(61_000);
   await expect(day).toHaveAttribute('datetime', '2026-01-01');
-  await expect(page.locator('.today-eyebrow')).toHaveText('1月1日周四');
+  await expect(day).toHaveText('1月1日 周四');
   await expect(page.locator('.today-card')).toHaveCount(0);
   await expect(date).toHaveValue('2026-01-01');
   await expect(date).toHaveAttribute('max', '2026-01-01');
-  await expect(entry.getByRole('button', { name: '昨天', exact: true })).toHaveAttribute('data-date', '2025-12-31');
-  await expect(entry.getByRole('button', { name: '前天', exact: true })).toHaveAttribute('data-date', '2025-12-30');
 
   await entry.getByRole('button', { name: '收起', exact: true }).click();
   await expect(entry).toHaveCount(0);
@@ -402,7 +607,7 @@ test('refreshes on foreground events and preserves a chosen date in the retained
   await expect(day).toHaveAttribute('datetime', '2026-01-02');
   await expect(date).toHaveValue('2026-01-02');
   await expect(note).toHaveValue('保留的补记');
-  await entry.getByRole('button', { name: '昨天', exact: true }).click();
+  await entry.getByRole('button', { name: '前一天', exact: true }).click();
   await expect(date).toHaveValue('2026-01-01');
 
   await page.clock.setFixedTime(new Date('2026-01-03T12:00:00+08:00'));
@@ -410,7 +615,6 @@ test('refreshes on foreground events and preserves a chosen date in the retained
   await expect(day).toHaveAttribute('datetime', '2026-01-03');
   await expect(date).toHaveAttribute('max', '2026-01-03');
   await expect(date).toHaveValue('2026-01-01');
-  await expect(entry.getByRole('button', { name: '前天', exact: true })).toHaveAttribute('aria-pressed', 'true');
 
   await entry.getByRole('button', { name: '收起', exact: true }).click();
   await page.getByRole('button', { name: '保留草稿', exact: true }).click();
@@ -420,7 +624,7 @@ test('refreshes on foreground events and preserves a chosen date in the retained
   await expect(note).toHaveValue('保留的补记');
   await entry.getByRole('button', { name: '保存', exact: true }).click();
   await expect(entry).toHaveCount(0);
-  await expect(page.getByText('今天还没有一笔。', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '今天还没有一笔', exact: true })).toBeVisible();
   expect(await sql(page, 'SELECT occurred_date, amount_cents, note FROM txn')).toEqual([
     { occurred_date: '2026-01-01', amount_cents: -1600, note: '保留的补记' },
   ]);
@@ -620,6 +824,7 @@ test('keeps the first confirmed backup and shows both restore times after reimpo
   await sql(page, 'UPDATE txn SET deleted_at = ? WHERE note = ?', ['2026-01-01T04:00:00.000Z', '备份测试午餐']);
   await page.getByRole('link', { name: '记一笔', exact: true }).click();
   await page.getByRole('button', { name: '转账', exact: true }).click();
+  await page.getByRole('button', { name: /^金额 / }).click();
   await page.locator('.entry-key[data-key="2"]').click();
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await expect(page.locator('.today-card[data-direction="transfer"]')).toHaveCount(2);
@@ -628,11 +833,13 @@ test('keeps the first confirmed backup and shows both restore times after reimpo
 
   const rowCountNote = '每笔转账的转出和转入各计 1 行，已删除的流水也计入。';
   await page.getByRole('link', { name: '设置', exact: true }).click();
+  await page.getByRole('link', { name: '存储与数据', exact: true }).click();
   await page.getByRole('button', { name: '清除所有数据', exact: true }).click();
   const reset = page.getByRole('dialog', { name: '清除所有数据' });
-  await expect(reset).toContainText('将删除 3 行流水记录');
-  await expect(reset).toContainText(rowCountNote);
+  await expect(reset.locator('dd').first()).toHaveText('3 行');
+  await expect(reset).toContainText('转账按两行计，含已删除流水。');
   await reset.getByRole('button', { name: '取消', exact: true }).click();
+  await page.getByRole('link', { name: '返回设置' }).click();
   const backupLink = page.getByRole('link', { name: '备份与恢复' });
   await backupLink.click();
   const confirmed = page.getByRole('region', { name: '最近一次确认备份' });
@@ -722,6 +929,7 @@ test('long-press touch drop stages an expense and only writes after the undo win
   await page.getByRole('button', { name: '保存', exact: true }).click();
   const row = page.locator('.today-card');
   await expect(row).toBeVisible();
+  await page.clock.pauseAt(new Date('2026-01-01T12:01:00+08:00'));
   const zone = page.locator('.txn-drop-zone');
   const undo = page.getByRole('button', { name: '撤销', exact: true });
   const cdp = await page.context().newCDPSession(page);
@@ -738,6 +946,8 @@ test('long-press touch drop stages an expense and only writes after the undo win
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
     await page.clock.runFor(500);
     await expect(zone).toBeVisible();
+    await expect(page.locator('.txn-drag-chip')).toHaveText('已选中：流水 −12.50');
+    await expect(page.getByRole('navigation', { name: '主导航' })).toBeHidden();
     // Android can blur the row and send contextmenu during the same hold.
     await row.evaluate(el => el.dispatchEvent(new FocusEvent('blur')));
     expect(await zone.evaluate(el => el.dispatchEvent(new MouseEvent('contextmenu', {
@@ -757,7 +967,7 @@ test('long-press touch drop stages an expense and only writes after the undo win
     await cdp.send('Input.dispatchTouchEvent', {
       type: 'touchMove', touchPoints: [{ x: Math.round(target.x + target.width / 2), y: Math.round(target.y + 25) }],
     });
-    await expect(zone).toContainText('松手，移到垃圾桶');
+    await expect(zone).toHaveAttribute('data-over', 'true');
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await expect(undo).toBeVisible();
     await expect(row).toBeHidden();
@@ -789,6 +999,7 @@ test('opens either transfer leg, previews balance changes and saves or rolls bac
   await entry.getByRole('button', { name: '转账', exact: true }).click();
   await entry.locator('[data-from-account-id]').filter({ hasText: '微信' }).click();
   await entry.locator('[data-to-account-id]').filter({ hasText: '支付宝' }).click();
+  await entry.getByRole('button', { name: /^金额 / }).click();
   for (const key of '12.50') await entry.locator(`.entry-key[data-key="${key}"]`).click();
   await entry.getByLabel('备注', { exact: true }).fill('原转账');
   await entry.getByRole('button', { name: '保存', exact: true }).click();
@@ -879,6 +1090,7 @@ test('either transfer leg stages both legs and navigating away cancels the reque
   await page.clock.install({ time: new Date('2026-01-01T12:00:00+08:00') });
   await page.getByRole('link', { name: '记一笔', exact: true }).click();
   await page.getByRole('button', { name: '转账', exact: true }).click();
+  await page.getByRole('button', { name: /^金额 / }).click();
   await page.locator('.entry-key[data-key="2"]').click();
   await page.getByRole('button', { name: '保存', exact: true }).click();
   const legs = page.locator('.today-card[data-direction="transfer"]');
@@ -888,18 +1100,19 @@ test('either transfer leg stages both legs and navigating away cancels the reque
   );
   const before = await history();
   const action = page.getByRole('button', { name: '删除转账，转账 · 2.00', exact: true });
+  const otherLeg = page.getByRole('button', { name: '删除转账，转账 · −2.00', exact: true });
   const dialog = page.getByRole('dialog');
   const keep = page.getByRole('button', { name: '撤销', exact: true });
   await action.focus();
+  expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await page.keyboard.press('Enter');
-  await expect(dialog).toContainText('转出和转入会一起删除');
-  await expect(dialog).toContainText('5 秒可以撤销');
-  await expect(dialog.getByRole('button', { name: '取消', exact: true })).toBeFocused();
-  await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
+  await expect(keep).toBeFocused();
+  await expect(page.locator('.today-list')).toBeHidden();
+  await expect(page.locator('.today-summary .num')).toHaveText(['0.00', '0.00']);
+  await page.keyboard.press('Escape');
   await expect(action).toBeFocused();
-  await page.keyboard.press('Enter');
-  await dialog.getByRole('button', { name: '移到垃圾桶', exact: true }).click();
+  await otherLeg.press('Enter');
   await expect(keep).toBeFocused();
   await expect(legs.first()).toBeHidden();
   await expect(legs.last()).toBeHidden();
@@ -910,15 +1123,15 @@ test('either transfer leg stages both legs and navigating away cancels the reque
   await page.clock.runFor(5050);
   expect(await history()).toEqual(before);
   await page.getByRole('link', { name: '今天', exact: true }).click();
-  await expect(page.getByText('离开页面时已取消删除这笔转账', { exact: true })).toBeVisible();
+  await expect(page.getByText('离开页面时已取消删除这笔流水', { exact: true })).toBeVisible();
   await expect(legs).toHaveCount(2);
-  await action.click();
-  await dialog.getByRole('button', { name: '移到垃圾桶', exact: true }).click();
+  await action.press('Enter');
   await page.clock.runFor(5050);
-  await expect(page.getByText('已删除这笔转账', { exact: true })).toBeVisible();
+  await expect(page.getByText('已删除这笔流水', { exact: true })).toBeVisible();
   const rows = await history();
   expect(rows).toEqual(before.map(row => ({ ...row, deleted_at: expect.any(String) })));
   expect(rows[0].deleted_at).toBe(rows[1].deleted_at);
+  await expect(page.getByText('今天还没有一笔')).toBeVisible();
 });
 
 test('shows the five-second delete countdown, cancels in background and updates totals after the write', async ({ page }) => {
@@ -929,7 +1142,7 @@ test('shows the five-second delete countdown, cancels in background and updates 
   await page.getByRole('link', { name: '流水', exact: true }).click();
   const row = page.locator('.ledger-row');
   const total = page.getByLabel('本月合计').locator('.num').first();
-  const feedback = page.locator('.txn-delete-feedback');
+  const feedback = page.locator('.txn-list-feedback');
   const countdown = feedback.locator('#txn-delete-countdown');
   const undo = feedback.getByRole('button', { name: '撤销', exact: true });
   const cancelled = page.getByText('切到后台时已取消删除这笔流水', { exact: true });
@@ -939,15 +1152,15 @@ test('shows the five-second delete countdown, cancels in background and updates 
   await page.clock.pauseAt(new Date('2026-01-01T12:01:00+08:00'));
 
   async function stage() {
-    await page.getByRole('button', { name: /^删除流水，/ }).click();
-    await page.getByRole('button', { name: '移到垃圾桶', exact: true }).click();
+    await page.getByRole('button', { name: /^删除流水，/ }).press('Enter');
     await expect(row).toBeHidden();
     await expect(countdown).toHaveText('剩 5 秒');
     await expect(total).toHaveText('12.50');
   }
 
   await stage();
-  await expect(feedback).toContainText('写入后合计更新。离页或切到后台会取消。');
+  await expect(feedback).toContainText('离开本页或切到后台会取消删除。');
+  await expect(page.locator('.ledger-day__total--expense')).toHaveText('出 12.50');
   expect((await undo.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await noHorizontalOverflow(page);
   await page.evaluate(() => {
@@ -989,6 +1202,7 @@ test('shows the five-second delete countdown, cancels in background and updates 
     await expect(feedback).toContainText('正在写入删除');
     await expect(undo).toHaveCount(0);
     await expect(total).toHaveText('12.50');
+    await expect(page.locator('.ledger-day__total--expense')).toHaveText('出 12.50');
   } finally {
     release();
   }
@@ -1028,8 +1242,7 @@ test('cancels pending deletion on a quick Android background round trip without 
   }
 
   async function stage() {
-    await page.getByRole('button', { name: /^删除流水，/ }).click();
-    await page.getByRole('button', { name: '移到垃圾桶', exact: true }).click();
+    await page.getByRole('button', { name: /^删除流水，/ }).press('Enter');
     await expect(row).toBeHidden();
     await expect(page.locator('#txn-delete-countdown')).toHaveText('剩 5 秒');
   }
@@ -1078,17 +1291,164 @@ test('restores a staged row when soft deletion fails', async ({ page }) => {
   const row = page.locator('.today-card');
   await expect(row).toBeVisible();
   await sql(page, "CREATE TRIGGER block_delete BEFORE UPDATE OF deleted_at ON txn BEGIN SELECT RAISE(ABORT, 'test failure'); END");
-  await page.getByRole('button', { name: /^删除流水，/ }).click();
-  await page.getByRole('button', { name: '移到垃圾桶', exact: true }).click();
+  await page.getByRole('button', { name: /^删除流水，/ }).press('Enter');
   await expect(row).toBeHidden();
   await page.clock.runFor(5050);
-  await expect(page.getByRole('alert')).toContainText('删除失败');
+  await expect(page.getByRole('alert')).toContainText('账本暂时无法写入，流水记录已恢复。');
   await expect(row).toBeVisible();
   expect(await sql(page, 'SELECT deleted_at FROM txn')).toEqual([{ deleted_at: null }]);
 });
 
+test('ellipsis keeps the shared row compact and preserves the full note for editing', async ({ page }) => {
+  const note = '超市采购大米牛奶蔬菜，核对家庭餐费和日常用品。'.repeat(5);
+  await seedEditReturnRows(page, '2026-01-01');
+  await sql(page, "INSERT INTO project (id, name, created_at) VALUES ('layout-project', '家庭账本', '2026-01-01T00:00:00Z')");
+  await sql(page, "UPDATE txn SET category_id = NULL, note = ?, project_id = 'layout-project' WHERE id IN ('edit-return-24', 'edit-return-23')", [note]);
+  await sql(page, "UPDATE txn SET amount_cents = -999999999 WHERE id = 'edit-return-23'");
+  await page.reload();
+  const sample = page.locator('[data-txn-id="edit-return-24"]');
+  const extreme = page.locator('[data-txn-id="edit-return-23"]');
+
+  async function checkRows() {
+    await expect(sample.locator('.uncat')).toHaveText('未分类');
+    await expect(sample.locator('[data-project-id="layout-project"]')).toContainText('家庭账本');
+    await expect(sample.locator('.txn-list-meta')).toContainText(note);
+    await expect(sample.locator('.amount-text')).toHaveText('−1.00');
+    await expect(extreme.locator('.amount-text')).toHaveText('−9,999,999.99');
+    await page.evaluate(() => document.fonts.ready.then(() => true));
+    for (const row of [sample, extreme]) {
+      expect(await row.evaluate(element => {
+        const box = element.getBoundingClientRect();
+        const title = element.querySelector<HTMLElement>('.txn-list-category')!;
+        const meta = element.querySelector<HTMLElement>('.txn-list-meta')!;
+        const amount = element.querySelector('.amount-text')!;
+        const range = document.createRange();
+        range.selectNodeContents(amount);
+        const number = range.getBoundingClientRect();
+        return {
+          height: box.height,
+          singleLine: [title, meta].every(line =>
+            Math.abs(line.getBoundingClientRect().height - parseFloat(getComputedStyle(line).lineHeight)) < 1),
+          truncated: meta.scrollWidth > meta.clientWidth && getComputedStyle(meta).textOverflow === 'ellipsis',
+          amountFits: range.getClientRects().length === 1 && number.left >= box.left && number.right <= box.right,
+        };
+      })).toEqual({ height: 50, singleLine: true, truncated: true, amountFits: true });
+    }
+  }
+
+  await checkRows();
+  await sample.click();
+  await expect(page.getByRole('textbox', { name: '备注', exact: true })).toHaveValue(note);
+  await page.getByRole('link', { name: /^返回/ }).click();
+  await expect(sample).toBeFocused();
+  await page.getByRole('link', { name: '流水', exact: true }).click();
+  await checkRows();
+  await page.addStyleTag({ content: 'html { font-size: 200%; }' });
+  const grown = await extreme.evaluate(element => {
+    const body = element.querySelector('.txn-list-content')!.getBoundingClientRect();
+    const money = element.querySelector('.amount-text')!;
+    const range = document.createRange();
+    range.selectNodeContents(money);
+    const number = range.getBoundingClientRect();
+    const row = element.getBoundingClientRect();
+    return {
+      fontSize: getComputedStyle(money).fontSize,
+      separateLine: money.getBoundingClientRect().top >= body.bottom,
+      amountFits: range.getClientRects().length === 1 && number.left >= row.left && number.right <= row.right,
+    };
+  });
+  expect(grown).toEqual({ fontSize: '30px', separateLine: true, amountFits: true });
+  const monthExpense = page.getByRole('group', { name: '本月合计' }).locator('.num').first();
+  await expect(monthExpense).toHaveText('10,000,022.99');
+  expect(await monthExpense.evaluate(element => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const number = range.getBoundingClientRect();
+    const card = element.closest('.ledger-sum__cell')!.getBoundingClientRect();
+    return range.getClientRects().length === 1 && number.left >= card.left && number.right <= card.right;
+  })).toBe(true);
+  expect(await page.evaluate(() => innerWidth)).toBe(page.viewportSize()!.width);
+});
+
+test('keeps the last Ledger row clear of the pending deletion feedback', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-01-01T12:00:00+08:00') });
+  await seedEditReturnRows(page, '2026-01-01');
+  await sql(page, "UPDATE txn SET amount_cents = -123459039 WHERE id = 'edit-return-24'");
+  await sql(page, "UPDATE txn SET amount_cents = 876543210, direction = 'income', category_id = NULL WHERE id = 'edit-return-23'");
+  await page.getByRole('link', { name: '流水', exact: true }).click();
+  const rows = page.locator('.ledger-row');
+  await expect(rows).toHaveCount(24);
+  const totals = page.getByLabel('本月合计').locator('.num');
+  await expect(totals).toHaveText(['1,234,612.39', '8,765,432.10']);
+  await page.evaluate(() => document.fonts.ready.then(() => true));
+  expect(await totals.evaluateAll(elements => elements.map(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const number = range.getBoundingClientRect();
+    const card = el.closest('.ledger-sum__cell')!.getBoundingClientRect();
+    return range.getClientRects().length === 1 && number.left >= card.left && number.right <= card.right;
+  }))).toEqual([true, true]);
+  expect(await page.evaluate(() => innerWidth)).toBe(page.viewportSize()!.width);
+  await page.clock.pauseAt(new Date('2026-01-01T12:01:00+08:00'));
+
+  await page.getByRole('button', { name: /^删除流水，/ }).first().press('Enter');
+  const feedback = page.locator('.txn-list-feedback');
+  await expect(feedback).toContainText('流水待删除');
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const last = (await rows.last().boundingBox())!;
+  const prompt = (await feedback.boundingBox())!;
+  expect(prompt.y - (last.y + last.height)).toBeGreaterThanOrEqual(8);
+  await noHorizontalOverflow(page);
+});
+
+test('keeps valid transfer pairs distinct from incomplete groups and protects whole-group writes', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-11-21T12:00:00+08:00') });
+  await sql(page, `
+    WITH fixture(id, account, amount, group_id) AS (VALUES
+      ('round2-out', '银行卡', -20000, 'round2-pair'), ('round2-in', '支付宝', 20000, 'round2-pair'),
+      ('round2-out-b', '支付宝', -1000, 'round2-pair-b'), ('round2-in-b', '微信', 1000, 'round2-pair-b'),
+      ('round2-one', '微信', -400, 'round2-single'), ('round2-loose', '微信', -500, NULL),
+      ('round2-unequal-out', '支付宝', -600, 'round2-unequal'),
+      ('round2-unequal-in', '银行卡', 700, 'round2-unequal'))
+    INSERT INTO txn (id, occurred_date, account_id, amount_cents, direction, transfer_group_id, created_at)
+    SELECT fixture.id, '2026-11-21', account.id, amount, 'transfer', group_id, '2026-11-21T03:00:00Z'
+    FROM fixture JOIN account ON account.name = fixture.account
+  `);
+  await page.reload();
+  const pairedRows = page.locator('[data-transfer-position]');
+  await expect(pairedRows).toHaveCount(4);
+  const pair = page.locator('[data-transfer-group="round2-pair"]');
+  await expect(pair.locator('.amount-text')).toHaveText(['−200.00', '+200.00']);
+  const loose = page.locator('li').filter({ has: page.locator('[data-txn-id="round2-loose"]') });
+  await expect(loose.locator('[data-txn-delete-action]')).toHaveCount(0);
+  await page.locator('[data-txn-id="round2-unequal-out"]').click();
+  await expect(page.getByRole('button', { name: '保存', exact: true })).toHaveCount(0);
+  await page.goBack();
+  await expect(pairedRows).toHaveCount(4);
+
+  const deleted = () => sql(page, 'SELECT id, deleted_at FROM txn WHERE deleted_at IS NOT NULL ORDER BY id');
+  await sql(page, `CREATE TRIGGER abort_round2_pair BEFORE UPDATE OF deleted_at ON txn
+    WHEN OLD.id = 'round2-in' BEGIN SELECT RAISE(ABORT, 'synthetic pair write failure'); END`);
+  await pair.first().locator('[data-txn-delete-action]').press('Enter');
+  await expect(pair.first()).toBeHidden();
+  await expect(pair.last()).toBeHidden();
+  const otherAction = page.locator('[data-transfer-group="round2-pair-b"] [data-txn-delete-action]').first();
+  await expect(otherAction).toHaveAttribute('aria-disabled', 'true');
+  await otherAction.press('Enter');
+  await expect(page.locator('[data-transfer-group="round2-pair-b"]').first()).toBeVisible();
+  expect(await deleted()).toEqual([]);
+
+  await page.clock.runFor(5050);
+  await expect(page.getByRole('alert')).toContainText('删除失败');
+  await expect(pair.first()).toBeVisible();
+  await expect(pair.last()).toBeVisible();
+  expect(await deleted()).toEqual([]);
+  await expect(page.locator('.today-summary .num')).toHaveText(['0.00', '0.00']);
+});
+
 test('traps focus in reset confirmation and closes by cancel, Escape and scrim', async ({ page }) => {
   await page.getByRole('link', { name: '设置', exact: true }).click();
+  await page.getByRole('link', { name: '存储与数据', exact: true }).click();
   const reset = page.getByRole('button', { name: '清除所有数据', exact: true });
   await reset.click();
   const dialog = page.getByRole('dialog');
@@ -1135,7 +1495,7 @@ test('blocks sheet dismissals until the actual save commits', async ({ page }) =
     await page.locator('.entry-scrim').click({ position: { x: 2, y: 2 }, force: true });
     await expect(page).toHaveURL(/#\/add$/);
     await expect(page.locator('.entry-layer')).toBeVisible();
-    await expect(page.getByRole('link', { name: '记错了？去流水里改' })).toHaveAttribute('aria-disabled', 'true');
+    expect(await page.evaluate(() => window.__todaycentsBack?.())).toBe(1);
   } finally {
     release();
   }
@@ -1167,6 +1527,10 @@ test('keeps quick-entry fields across exits and discards a retained draft when a
   const entry = page.getByRole('dialog', { name: '随手记', exact: true });
   const decision = page.getByRole('dialog', { name: '保留这笔草稿？', exact: true });
   const close = entry.getByRole('button', { name: '收起', exact: true });
+  const tags = entry.locator('#quick-entry-tags');
+  const projects = entry.locator('#quick-entry-projects');
+  const tagPicker = entry.locator('[aria-controls="quick-entry-tags"]');
+  const projectPicker = entry.locator('[aria-controls="quick-entry-projects"]');
   await open.click();
   await close.click();
   await expect(entry).toHaveCount(0);
@@ -1174,9 +1538,11 @@ test('keeps quick-entry fields across exits and discards a retained draft when a
 
   await openEntry(page, '26.40');
   await entry.getByRole('button', { name: '支付宝', exact: true }).click();
-  await entry.getByRole('button', { name: '草稿标签', exact: true }).click();
-  await entry.getByRole('button', { name: '草稿项目', exact: true }).click();
-  await entry.getByRole('button', { name: '昨天', exact: true }).click();
+  await tagPicker.click();
+  await tags.getByRole('button', { name: '草稿标签', exact: true }).click();
+  await projectPicker.click();
+  await projects.getByRole('button', { name: '草稿项目', exact: true }).click();
+  await entry.getByRole('button', { name: '前一天', exact: true }).click();
   await entry.getByLabel('备注', { exact: true }).fill('未记的午餐');
 
   await page.locator('.entry-scrim').click({ position: { x: 5, y: 5 } });
@@ -1192,22 +1558,27 @@ test('keeps quick-entry fields across exits and discards a retained draft when a
 
   await open.click();
   await expect(entry.getByRole('button', { name: '金额 −26.40', exact: true })).toBeVisible();
-  for (const value of ['饮食', '支付宝', '草稿标签', '草稿项目']) {
+  for (const value of ['饮食', '支付宝']) {
     await expect(entry.getByRole('button', { name: value, exact: true })).toHaveAttribute('aria-pressed', 'true');
   }
+  await tagPicker.click();
+  await expect(tags.getByRole('button', { name: '草稿标签', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await projectPicker.click();
+  await expect(projects.getByRole('button', { name: '草稿项目', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(entry.getByLabel('日期', { exact: true })).toHaveValue('2025-12-31');
   await expect(entry.getByLabel('备注', { exact: true })).toHaveValue('未记的午餐');
-  await entry.getByRole('link', { name: '记错了？去流水里改', exact: true }).click();
+  await entry.getByRole('button', { name: '收起', exact: true }).click();
   await expect(decision).toBeVisible();
   await noHorizontalOverflow(page);
   await decision.getByRole('button', { name: '放弃草稿' }).click();
-  await expect(page).toHaveURL(/#\/ledger$/);
+  await expect(page.getByRole('heading', { name: '今天还没有一笔' })).toBeVisible();
 
   await open.click();
   await expect(entry.getByRole('button', { name: '金额 0.00', exact: true })).toBeVisible();
   await expect(entry.getByLabel('备注', { exact: true })).toHaveValue('');
   await expect(entry.getByLabel('日期', { exact: true })).toHaveValue('2026-01-01');
-  await expect(entry.getByRole('button', { name: '草稿标签', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  await tagPicker.click();
+  await expect(tags.getByRole('button', { name: '草稿标签', exact: true })).toHaveAttribute('aria-pressed', 'false');
   await close.click();
   await expect(entry).toHaveCount(0);
   await expect(decision).toHaveCount(0);
@@ -1249,6 +1620,7 @@ test('keeps manual accounts separate for expense and income through a saved draf
   await income.click();
   await expect(account('微信')).toHaveAttribute('aria-pressed', 'true');
   await expect(entry.getByRole('button', { name: '生活费', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await entry.getByRole('button', { name: /^金额 / }).click();
   await entry.locator('.entry-key[data-key="7"]').click();
   await entry.getByRole('button', { name: '保存', exact: true }).click();
   await expect(entry).toHaveCount(0);
@@ -1294,6 +1666,7 @@ test('keeps both transfer sides through a failed save and clears the kept entry 
   const decision = page.getByRole('dialog', { name: '保留这笔草稿？', exact: true });
   await open.click();
   await entry.getByRole('button', { name: '转账', exact: true }).click();
+  await entry.getByRole('button', { name: /^金额 / }).click();
   await entry.locator('.entry-key[data-key="8"]').click();
   const from = entry.locator('[data-from-account-id]').filter({ hasText: '支付宝' });
   const to = entry.locator('[data-to-account-id]').filter({ hasText: '微信' });
@@ -1343,13 +1716,17 @@ test('blocks an archived draft account and clears the draft with a ledger reset'
   await entry.getByRole('button', { name: '保存', exact: true }).click();
   await expect(entry.getByRole('alert')).toContainText('账户');
   expect(await sql(page, 'SELECT id FROM txn')).toEqual([]);
-  await entry.getByRole('link', { name: '记错了？去流水里改', exact: true }).click();
+  await entry.getByRole('button', { name: '收起', exact: true }).click();
   await decision.getByRole('button', { name: '保留草稿' }).click();
-  await expect(page).toHaveURL(/#\/ledger$/);
+  await expect(page.getByRole('heading', { name: '今天还没有一笔' })).toBeVisible();
   await page.getByRole('link', { name: '设置', exact: true }).click();
+  await page.getByRole('link', { name: '存储与数据', exact: true }).click();
   await page.getByRole('button', { name: '清除所有数据', exact: true }).click();
+  await page.evaluate(() => sessionStorage.setItem('todaycents-e2e-copy-mode', 'cache'));
   await page.getByRole('button', { name: '确认清除', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: '查看自动副本' })).toBeVisible();
+  await page.getByRole('link', { name: '返回设置' }).click();
   await open.click();
   await expect(entry.getByRole('button', { name: '金额 0.00', exact: true })).toBeVisible();
   await entry.getByRole('button', { name: '收起', exact: true }).click();
@@ -1370,13 +1747,16 @@ test('restores a second transfer account and keeps the amount, date and note', a
   await expect(entry.locator('[data-from-account-id], [data-to-account-id]')).toHaveCount(0);
   await noHorizontalOverflow(page);
 
+  await entry.getByRole('button', { name: /^金额 / }).click();
   for (const key of ['1', '2', '.', '3']) await entry.locator(`.entry-key[data-key="${key}"]`).click();
-  await entry.getByRole('button', { name: '昨天', exact: true }).click();
+  await entry.getByRole('button', { name: '前一天', exact: true }).click();
   await entry.getByLabel('备注', { exact: true }).fill('恢复账户时保留的草稿');
   await expect(save).toBeDisabled();
   expect(await sql(page, 'SELECT id FROM txn')).toEqual([]);
 
   const restoreLink = entry.getByRole('link', { name: '恢复已归档账户', exact: true });
+  await entry.getByRole('button', { name: /^金额 / }).tap();
+  await expect(entry.locator('form')).toHaveAttribute('data-keyboard', 'amount');
   expect((await restoreLink.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await restoreLink.click();
   await expect(page.getByRole('checkbox', { name: '显示已归档' })).toBeChecked();
@@ -1386,6 +1766,7 @@ test('restores a second transfer account and keeps the amount, date and note', a
   await page.getByRole('link', { name: '返回记账', exact: true }).click();
 
   await expect(prompt).toHaveCount(0);
+  await expect(entry.locator('form')).toHaveAttribute('data-keyboard', 'idle');
   await expect(entry.getByRole('button', { name: '金额 12.3', exact: true })).toBeVisible();
   await expect(entry.getByLabel('日期', { exact: true })).toHaveValue('2025-12-31');
   await expect(entry.getByLabel('备注', { exact: true })).toHaveValue('恢复账户时保留的草稿');
@@ -2180,6 +2561,16 @@ test('returns to the project and restores its scroll even when the edited row mo
   await expect.poll(async () => Math.abs(await page.evaluate(() => window.scrollY) - beforeSave.scrollY))
     .toBeLessThanOrEqual(2);
   expect(await sql(page, `SELECT project_id FROM txn WHERE id = 'edit-return-20'`)).toEqual([{ project_id: null }]);
+
+  const projectRow = page.locator('li').filter({ has: page.locator('[data-txn-id="edit-return-19"]') });
+  await projectRow.locator('.txn-delete-action').click();
+  const confirmation = page.getByRole('dialog', { name: '删除这笔流水' });
+  await expect(confirmation).toBeVisible();
+  await confirmation.getByRole('button', { name: '移到垃圾桶', exact: true }).click();
+  await expect(projectRow).toBeHidden();
+  await page.getByRole('button', { name: '撤销', exact: true }).click();
+  await expect(projectRow).toBeVisible();
+  expect(await sql(page, "SELECT deleted_at FROM txn WHERE id = 'edit-return-19'")).toEqual([{ deleted_at: null }]);
 });
 
 test('opens all project transactions and restores an older row after editing', async ({ page }) => {
@@ -2319,10 +2710,57 @@ test('edits a project with real keypad, scroll and touch targets', async ({ page
   await noHorizontalOverflow(page);
 });
 
-test('lays out the three settings cards and keeps reset clear of the dock at narrow widths', async ({ page }) => {
+test('blocks reset without a copy and restores linked data from a successful before-copy', async ({ page }) => {
+  await sql(page, "INSERT INTO tag (id, name) VALUES ('round4-tag', '合成标签')");
+  await sql(page, "INSERT INTO project (id, name, created_at) VALUES ('round4-project', '合成项目', '2026-01-01T00:00:00Z')");
+  await sql(page, `INSERT INTO txn(id, occurred_date, account_id, category_id, project_id,
+    amount_cents, direction, note, deleted_at, created_at)
+    SELECT 'round4-expense', '2026-01-01', account.id, (SELECT id FROM category WHERE name='饮食'),
+      'round4-project', -1234, 'expense', '合成流水', '2026-01-01T02:00:00Z', '2026-01-01T01:00:00Z'
+      FROM account WHERE name='微信'`);
+  await sql(page, "INSERT INTO txn_tag (txn_id, tag_id) VALUES ('round4-expense', 'round4-tag')");
+  const links = () => sql(page, `SELECT txn.id, amount_cents, project_id, tag_id, deleted_at
+      FROM txn JOIN txn_tag ON txn.id=txn_tag.txn_id`);
+  const before = await links();
+  expect(before).toHaveLength(1);
+
+  await page.getByRole('link', { name: '设置', exact: true }).click();
+  await page.getByRole('link', { name: '存储与数据', exact: true }).click();
+  const trigger = page.getByRole('button', { name: '清除所有数据' });
+  const sheet = page.getByRole('dialog', { name: '清除所有数据' });
+  const confirm = sheet.getByRole('button', { name: '确认清除' });
+  await page.evaluate(() => sessionStorage.setItem('todaycents-e2e-copy-mode', 'fail'));
+  await trigger.click();
+  await expect(sheet.locator('dd')).toHaveText(['1 行', '3 个', '12 个', '1 个', '1 个']);
+  await confirm.click();
+  await expect(page.getByRole('alert')).toContainText('缓存副本写入失败');
+  expect(await links()).toEqual(before);
+
+  await page.evaluate(() => sessionStorage.setItem('todaycents-e2e-copy-mode', 'cache'));
+  await trigger.click();
+  await confirm.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+  await expect(page.getByText(/已清除所有数据/)).toBeVisible();
+  expect(await links()).toEqual([]);
+  expect(await sql(page, 'SELECT name FROM account ORDER BY sort')).toEqual(
+    ['微信', '支付宝', '银行卡'].map(name => ({ name })),
+  );
+  expect(await sql(page, 'SELECT COUNT(*) n FROM category')).toEqual([{ n: 13 }]);
+  expect(await sql(page, "SELECT COUNT(*) n FROM category WHERE name='未分类'")).toEqual([{ n: 1 }]);
+  await page.getByRole('link', { name: '查看自动副本' }).click();
+  const restore = page.getByRole('button', { name: /^恢复 .*before/ });
+  await expect(restore).toHaveCount(1);
+  await restore.click();
+  await expect(page.getByRole('dialog', { name: '从缓存恢复' })).toBeVisible();
+  await page.getByRole('button', { name: '覆盖并恢复' }).click();
+  await expect(page.getByRole('heading', { name: '设置' })).toBeVisible();
+  expect(await links()).toEqual(before);
+  expect(await sql(page, 'PRAGMA quick_check')).toEqual([{ quick_check: 'ok' }]);
+});
+
+test('lays out both settings groups and keeps reset accessible on the storage page at narrow widths', async ({ page }) => {
   await page.getByRole('link', { name: '设置', exact: true }).click();
   const groups = page.locator('.settings-group');
-  await expect(groups).toHaveCount(3);
+  await expect(groups).toHaveCount(2);
   await expect(groups.locator('h2')).toHaveText(['记账管理', '数据与备份']);
   const management = page.getByRole('region', { name: '记账管理' });
   await expect(management.getByRole('link').locator('.settings-row__title')).toHaveText([
@@ -2330,16 +2768,15 @@ test('lays out the three settings cards and keeps reset clear of the dock at nar
   ]);
   const dataGroup = page.getByRole('region', { name: '数据与备份' });
   await expect(dataGroup.getByRole('link').locator('.settings-row__title')).toHaveText([
-    '备份与恢复', '存储',
+    '备份与恢复', '存储与数据',
   ]);
+  await expect(page.getByRole('button', { name: '清除所有数据' })).toHaveCount(0);
+  await noHorizontalOverflow(page);
+  await page.getByRole('link', { name: '存储与数据', exact: true }).click();
   const reset = page.getByRole('region', { name: '清除数据' })
     .getByRole('button', { name: '清除所有数据', exact: true });
-  await reset.scrollIntoViewIfNeeded();
-  const box = (await reset.boundingBox())!;
-  const dataBox = (await dataGroup.boundingBox())!;
-  const dock = (await page.getByRole('navigation', { name: '主导航' }).boundingBox())!;
-  expect(box.height).toBeGreaterThanOrEqual(44);
-  expect(box.y - (dataBox.y + dataBox.height)).toBeGreaterThanOrEqual(24);
-  expect(box.y + box.height).toBeLessThanOrEqual(dock.y);
+  await expect(reset).toBeInViewport();
+  expect((await reset.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await expect(page.getByRole('navigation', { name: '主导航' })).toHaveCount(0);
   await noHorizontalOverflow(page);
 });

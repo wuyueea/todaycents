@@ -142,6 +142,7 @@ describe('save in flight keeps the screen open', () => {
 
     const category = await waitForSelector<HTMLButtonElement>('button[data-category-id]');
     await click(category);
+    await click(await waitForSelector('button.entry-amount'));
     await click(await waitForSelector('button[data-key="1"]'));
     await click(await waitForSelector('button[data-key="00"]'));
 
@@ -159,11 +160,6 @@ describe('save in flight keeps the screen open', () => {
     expect(document.querySelector('form.entry-form')).not.toBeNull();
     expect(document.querySelector('[data-testid="home"]')).toBeNull();
 
-    const ledgerLink = document.querySelector<HTMLAnchorElement>('.entry-ledger-link');
-    expect(ledgerLink).not.toBeNull();
-    expect(ledgerLink!.getAttribute('aria-disabled')).toBe('true');
-    expect(ledgerLink!.tabIndex).toBe(-1);
-    await click(ledgerLink!);
     await click(document.querySelector('.entry-scrim')!);
     await click(close!);
     expect(runBackHandlers()).toBe(true);

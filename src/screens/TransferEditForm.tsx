@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { AmountKeypadField } from '../components/AmountKeypadField';
 import { formatCentsDisplay } from '../components/AmountText';
+import { EntryIcon } from '../components/EntryIcon';
+import { TxnEditBasics } from './TxnEditBasics';
 import type { Db } from '../db/driver';
 import {
   transferAccountOptions, transferBalanceChanges, updateTransfer,
@@ -21,8 +23,8 @@ function TransferAccountField({ side, accounts, value, busy, invalid, onChange }
   const id = `transfer-edit-${side}`;
   const unavailable = !accounts.some(account => account.id === value);
   return (
-    <div className="add-field">
-      <label htmlFor={id} className="add-label">{side === 'from' ? '转出账户' : '转入账户'}</label>
+    <div className="txn-edit-line transfer-edit-account">
+      <label htmlFor={id} className="add-label"><EntryIcon name={side} />{side === 'from' ? '转出账户' : '转入账户'}</label>
       <select
         id={id}
         className="add-account"
@@ -57,6 +59,7 @@ export function TransferEditForm({ data, db, busy, setBusy, onSaved }: {
   const [note, setNote] = useState(original.note);
   const [showProblems, setShowProblems] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const saving = useRef(false);
 
   const fromOptions = transferAccountOptions(data.accounts, original.fromAccountId);
   const toOptions = transferAccountOptions(data.accounts, original.toAccountId);
@@ -74,16 +77,18 @@ export function TransferEditForm({ data, db, busy, setBusy, onSaved }: {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (db === null || busy) return;
+    if (db === null || busy || saving.current) return;
     setShowProblems(true);
     if (draft === null || changes === null) return;
 
+    saving.current = true;
     setBusy(true);
     setSaveError(null);
     try {
       await updateTransfer(db, original, draft, data.balances);
     } catch (error) {
       setSaveError(`保存失败：${error instanceof Error ? error.message : String(error)}`);
+      saving.current = false;
       setBusy(false);
       return;
     }
@@ -92,26 +97,20 @@ export function TransferEditForm({ data, db, busy, setBusy, onSaved }: {
 
   return (
     <form className="add-form transfer-edit" onSubmit={handleSubmit}>
-      <div className="add-field add-field--amount">
-        <label className="add-label" htmlFor="transfer-edit-amount">金额</label>
-        <AmountKeypadField id="transfer-edit-amount" value={amount} disabled={busy}
+      <TxnEditBasics amountId="transfer-edit-amount" noteId="transfer-edit-note"
+        note={note} date={original.date} busy={busy}
+        onNoteChange={value => { setNote(value); setSaveError(null); }}
+        amount={<AmountKeypadField id="transfer-edit-amount" value={amount} disabled={busy}
+          displayValue={amount === formatCents(original.amountCents) ? formatCentsDisplay(original.amountCents) : undefined}
           invalid={showProblems && amountCents === null}
-          onChange={value => { setAmount(value); setSaveError(null); }} />
-      </div>
-      <p className="txn-edit-date">
-        日期：<time dateTime={original.date}>{original.date}</time>（不可修改）
-      </p>
-      <TransferAccountField side="from" accounts={fromOptions} value={fromAccountId} busy={busy}
-        invalid={sameAccount || fromUnavailable}
-        onChange={value => { setFromAccountId(value); setSaveError(null); }} />
-      <TransferAccountField side="to" accounts={toOptions} value={toAccountId} busy={busy}
-        invalid={sameAccount || toUnavailable}
-        onChange={value => { setToAccountId(value); setSaveError(null); }} />
-      <div className="txn-edit-note">
-        <label className="add-label" htmlFor="transfer-edit-note">备注</label>
-        <input id="transfer-edit-note" className="txn-edit-note__input" type="text"
-          autoComplete="off" placeholder="备注（可不填）" value={note} disabled={busy}
-          onChange={event => { setNote(event.target.value); setSaveError(null); }} />
+          onChange={value => { setAmount(value); setSaveError(null); }} />} />
+      <div className="txn-edit-card txn-edit-transfer-accounts">
+        <TransferAccountField side="from" accounts={fromOptions} value={fromAccountId} busy={busy}
+          invalid={sameAccount || fromUnavailable}
+          onChange={value => { setFromAccountId(value); setSaveError(null); }} />
+        <TransferAccountField side="to" accounts={toOptions} value={toAccountId} busy={busy}
+          invalid={sameAccount || toUnavailable}
+          onChange={value => { setToAccountId(value); setSaveError(null); }} />
       </div>
       {changes !== null && changes.length > 0 && (
         <section className="transfer-edit-preview" aria-labelledby="transfer-edit-preview-title">

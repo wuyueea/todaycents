@@ -41,17 +41,15 @@ export interface AmountTextProps {
   direction: Direction;
 }
 
-export function AmountText({ cents, direction }: AmountTextProps) {
-  const signed =
-    cents > 0 && direction !== 'expense'
-      ? `+${formatCentsDisplay(cents)}`
-      : formatCentsDisplay(cents);
-  // formatCentsDisplay already uses U+2212; signed keeps its leading plus.
-  const display = signed;
+export function formatSignedCents(cents: number, direction: Direction): string {
+  const amount = formatCentsDisplay(cents);
+  return cents > 0 && direction !== 'expense' ? `+${amount}` : amount;
+}
 
+export function AmountText({ cents, direction }: AmountTextProps) {
   return (
     <span className={`amount-text amount-text--${direction} num`} data-direction={direction}>
-      {display}
+      {formatSignedCents(cents, direction)}
     </span>
   );
 }

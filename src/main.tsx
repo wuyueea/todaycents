@@ -26,6 +26,10 @@ import './styles/v1-backup.css';
 import './styles/v1-keypad.css';
 import './styles/touch-targets.css';
 import './styles/txn-delete.css';
+import './styles/txn-list.css';
+import './styles/ledger-round-five.css';
+import './styles/entry-forms.css';
+import './styles/settings-round-four.css';
 
 // Hash routing keeps every screen reachable on a static file:// WebView, where
 // history-API paths would 404 after a reload.

@@ -1058,7 +1058,7 @@ it('opens as a bottom sheet on 支出 with the last used category and account se
     store.data = quickEntryData();
     const html = renderScreen();
 
-    expect(html).toContain('class="entry-sheet"');
+    expect(html).toContain('class="entry-sheet quick-entry-sheet"');
     expect(html).toContain('role="dialog"');
     expect(html).toContain('data-entry-close');
     expect(html).toContain('class="entry-keypad"');
@@ -1132,7 +1132,7 @@ it('opens as a bottom sheet on 支出 with the last used category and account se
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
-  it('puts 日期 and 备注 after 项目, with the date capped at today and a blank note', () => {
+  it('puts 备注 before classification and 日期 after 项目, capped at today', () => {
     store.data = quickEntryData();
     const html = renderScreen();
     const today = todayLocalISO();
@@ -1145,15 +1145,15 @@ it('opens as a bottom sheet on 支出 with the last used category and account se
     const note = openingTag(html, 'id="add-note"');
     expect(note).toContain('type="text"');
     expect(note).toContain('value=""');
-    expect(note).toContain('备注（可不填）');
+    expect(note).toContain('添加备注');
 
     const order = [
+      'id="add-note"',
       'data-category-id="c-food"',
       'data-account-id="a-wechat"',
       'data-tag-id="tag-night"',
       'data-project-id="p-trip"',
       'id="add-date"',
-      'id="add-note"',
       'class="entry-keypad"',
     ].map(marker => html.indexOf(marker));
     expect(order.every(index => index >= 0)).toBe(true);
@@ -1168,8 +1168,8 @@ it('opens as a bottom sheet on 支出 with the last used category and account se
     expect(openingTag(html, 'data-direction="transfer"')).toContain('aria-pressed="true"');
     expect(openingTag(html, 'data-direction="expense"')).toContain('aria-pressed="false"');
 
-    expect(html).toContain('>从</span>');
-    expect(html).toContain('>到</span>');
+    expect(html).toContain('>转出账户</span>');
+    expect(html).toContain('>转入账户</span>');
     // There is no bank in this fixture: 转出 falls back to 饭卡, and 转入 skips
     // it for 微信 rather than starting on an invalid pair.
     expect(openingTag(html, 'data-from-account-id="a-card"')).toContain('aria-pressed="true"');
@@ -1185,7 +1185,7 @@ it('opens as a bottom sheet on 支出 with the last used category and account se
     const date = openingTag(html, 'id="add-date"');
     expect(date).toContain('type="date"');
     expect(date).toContain(`max="${today}"`);
-    expect(openingTag(html, 'id="add-note"')).toContain('placeholder="备注（可不填）"');
+    expect(openingTag(html, 'id="add-note"')).toContain('placeholder="添加备注"');
     expect(html).toContain('data-action="save"');
     expect(html).not.toContain('确认转账');
   });
@@ -1275,7 +1275,7 @@ it('opens as a bottom sheet on 支出 with the last used category and account se
     ).replace(/<!-- -->/g, '');
 
     expect(html).toContain('class="ledger-screen"');
-    expect(html).toContain('class="entry-sheet"');
+    expect(html).toContain('class="entry-sheet quick-entry-sheet"');
     expect(html).not.toContain('class="dock"');
   });
 
@@ -1288,7 +1288,7 @@ it('opens as a bottom sheet on 支出 with the last used category and account se
     ).replace(/<!-- -->/g, '');
 
     expect(html).toContain('随手记');
-    expect(html).toContain('class="entry-sheet"');
+    expect(html).toContain('class="entry-sheet quick-entry-sheet"');
     expect(html).toContain('data-entry-close');
     // A direct /add has no saved page underneath, so 今天 stands in.
     expect(html).toContain('<h1>今天</h1>');

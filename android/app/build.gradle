@@ -1,7 +1,10 @@
 import java.nio.charset.StandardCharsets
 import java.util.Properties
+import groovy.json.JsonSlurper
 
 apply plugin: 'com.android.application'
+
+def appVersion = new JsonSlurper().parse(new File(rootProject.projectDir.parentFile, 'app-version.json'))
 
 def keystorePropertiesFile = new File(rootProject.projectDir.parentFile, "keystore.properties")
 def keystoreProperties = new Properties()
@@ -19,8 +22,8 @@ android {
         applicationId "io.github.wuyueea.todaycents"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 10
-        versionName "1.0.9"
+        versionCode 11
+        versionName appVersion.versionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

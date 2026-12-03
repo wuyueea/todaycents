@@ -124,5 +124,5 @@
 
 /* The category/tag undo remains near the dock when both prompts are active. */
 .txn-delete-feedback--stacked {
-  bottom: calc(var(--v1-dock) + var(--v1-dock-gap) * 2 + var(--safe-area-bottom) + 144px);
+  bottom: calc(var(--v1-dock-clearance) + 144px);
 }

@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { SettingsIcon } from '../components/SettingsIcon';
 import { deviceFolder } from '../storage/folder';
 import { withStorageTimeout } from '../storage/access';
 import type { FolderAccess, FolderStatus } from '../storage/folder';
+import { StorageReset } from './StorageReset';
 
 interface StorageViewProps {
   status: FolderStatus | null;
@@ -10,64 +13,69 @@ interface StorageViewProps {
   busy: boolean;
   notice: string | null;
   error: string | null;
+  children?: ReactNode;
   onChoose(): void;
   onOpen(): void;
   onClear(): void;
 }
 
-export function StorageView({ status, available, busy, notice, error, onChoose, onOpen, onClear }: StorageViewProps) {
+export function StorageView({ status, available, busy, notice, error, children, onChoose, onOpen, onClear }: StorageViewProps) {
   const folder = status?.folder ?? null;
   return (
     <div className="backup-screen backup-screen--v1 storage-screen">
       <header className="settings-header">
-        <Link className="add-back" to="/settings" aria-label="返回设置">‹</Link>
-        <h1>存储</h1>
+        <Link className="add-back" to="/settings" aria-label="返回设置"><SettingsIcon name="back" /></Link>
+        <h1>存储与数据</h1>
       </header>
 
-      {status === null && error === null ? (
-        <p className="backup-note" role="status">正在读取备份目录…</p>
-      ) : (
-        <>
-          <section className="backup-state">
-            <p className="backup-state__label">备份与报表目录</p>
-            <p className="backup-state__value storage-path">{folder?.name ?? '未设置'}</p>
-          </section>
-          {status?.needsReselection && (
-            <p className="backup-note">原目录授权不可用，请重新选择。已有备份留在原处。</p>
-          )}
-          <p className="backup-note">
-            {folder ? '备份、报表和自动副本优先写入此目录。'
-              : '没有可用目录时，手动导出会写入应用缓存并打开系统分享，自动副本只写入缓存。'}
-          </p>
-          {available && (
-            <div className="backup-actions">
-              <button className="backup-button backup-button--primary" type="button" onClick={onChoose} disabled={busy}>
-                {folder ? '更换文件夹' : '选择文件夹'}
-              </button>
-              {folder && (
-                <button className="backup-button backup-button--secondary" type="button" onClick={onOpen} disabled={busy}>
-                  打开文件夹
-                </button>
-              )}
-              {(folder || status?.needsReselection) && (
-                <button className="backup-button backup-button--secondary" type="button" onClick={onClear} disabled={busy}>
-                  取消目录授权
-                </button>
-              )}
+      <section className="storage-directory" aria-labelledby="storage-directory-title">
+        <h2 id="storage-directory-title">存储目录</h2>
+        {status === null && error === null ? (
+          <p className="backup-note" role="status">正在读取备份目录…</p>
+        ) : (
+          <>
+            <p className="storage-path">{folder?.name ?? '未设置'}</p>
+            {status?.needsReselection && (
+              <p className="backup-note">原目录授权不可用，请重新选择。已有备份留在原处。</p>
+            )}
+            <div className="storage-directory__notes">
+              <p>备份、报表和自动副本优先保存到所选文件夹。</p>
+              {!folder && <p>未设置时，手动导出会写入应用缓存并打开系统分享，自动副本只写入缓存。</p>}
             </div>
-          )}
-          {!available && <p className="backup-note">此环境无法选择本机备份目录。</p>}
-        </>
-      )}
-      {notice !== null && <p className="backup-note" role="status">{notice}</p>}
-      {error !== null && <p className="backup-note backup-note--error" role="alert">{error}</p>}
+            {available && (
+              <div className="backup-actions">
+                <button className="backup-button backup-button--primary" type="button" onClick={onChoose} disabled={busy}>
+                  {folder ? '更换文件夹' : '选择文件夹'}
+                </button>
+                {folder && (
+                  <button className="backup-button backup-button--secondary" type="button" onClick={onOpen} disabled={busy}>
+                    打开文件夹
+                  </button>
+                )}
+                {(folder || status?.needsReselection) && (
+                  <button className="backup-button backup-button--secondary" type="button" onClick={onClear} disabled={busy}>
+                    取消目录授权
+                  </button>
+                )}
+              </div>
+            )}
+            {!available && <p className="backup-note">此环境无法选择本机备份目录。</p>}
+          </>
+        )}
+        {notice !== null && <p className="backup-note" role="status">{notice}</p>}
+        {error !== null && <p className="backup-note backup-note--error" role="alert">{error}</p>}
+      </section>
+      {children}
     </div>
   );
 }
 
 const READ_TIMEOUT = '读取备份目录超时，请重试。';
 
-export default function StorageScreen({ folder = deviceFolder }: { folder?: FolderAccess }) {
+export default function StorageScreen({ folder = deviceFolder, onLedgerReset }: {
+  folder?: FolderAccess;
+  onLedgerReset?: () => void;
+}) {
   const [status, setStatus] = useState<FolderStatus | null>(null);
   const [available, setAvailable] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -132,6 +140,8 @@ export default function StorageScreen({ folder = deviceFolder }: { folder?: Fold
 
   return (
     <StorageView status={status} available={available} busy={busy} notice={notice} error={error}
-      onChoose={() => void perform(choose)} onOpen={() => void perform(open)} onClear={() => void perform(clear)} />
+      onChoose={() => void perform(choose)} onOpen={() => void perform(open)} onClear={() => void perform(clear)}>
+      <StorageReset folder={folder} onLedgerReset={onLedgerReset} />
+    </StorageView>
   );
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Sheet } from '../components/Sheet';
+import { SettingsIcon } from '../components/SettingsIcon';
 import { reorderedIds, useReorderGesture } from '../components/useReorderGesture';
 import type { ReorderInsertion } from '../components/useReorderGesture';
 import type { Db } from '../db/driver';
@@ -493,7 +494,6 @@ export default function CategoriesScreen() {
   }
   const expenseRows = buildCategoryRows(categories, 'expense');
   const incomeRows = buildCategoryRows(categories, 'income');
-  const visibleLiveCount = expenseRows.length + incomeRows.length;
   const currentRows = kind === 'expense' ? expenseRows : incomeRows;
   const groups = new Map<string, string[]>();
   for (const { category } of currentRows) {
@@ -884,6 +884,7 @@ export default function CategoriesScreen() {
           </form>
         ) : (
           <>
+            <span className="settings-row__icon category-row__mark" aria-hidden="true">{Array.from(category.name)[0]}</span>
             <div className="category-row__main">
               <span className="category-row__name">{category.name}</span>
               <span className="category-row__meta">
@@ -912,6 +913,7 @@ export default function CategoriesScreen() {
     const liveChildCount = liveChildCountByParent.get(category.id) ?? 0;
     return (
     <li className="category-row category-row--archived" key={category.id} data-category-id={category.id}>
+      <span className="settings-row__icon category-row__mark" aria-hidden="true">{Array.from(category.name)[0]}</span>
       <div className="category-row__main">
         <span className="category-row__name">{category.name}</span>
         <span className="category-row__meta">
@@ -948,14 +950,9 @@ export default function CategoriesScreen() {
     <div className="categories-screen categories-screen--v1" data-reordering={drag !== null || undefined}>
       <header className="settings-header">
         <Link className="add-back" to="/settings" aria-label="返回设置">
-          ‹
+          <SettingsIcon name="back" />
         </Link>
         <h1>分类</h1>
-        {data !== null && (
-          <span className="settings-header__meta">{visibleLiveCount} 个</span>
-        )}
-      </header>
-
       <div className="categories-seg" role="group" aria-label="分类类型">
         <button
           type="button"
@@ -980,7 +977,7 @@ export default function CategoriesScreen() {
           收入
         </button>
       </div>
-      <p className="categories-hint">最多两层：领域 → 细分</p>
+      </header>
       {[...groups.values()].some(ids => ids.length > 1) && (
         <p className="categories-hint">长按分类可在同级内拖动排序</p>
       )}
@@ -1006,7 +1003,7 @@ export default function CategoriesScreen() {
               aria-labelledby="categories-expense-title"
               hidden={kind !== 'expense'}
             >
-              <h2 className="categories-section" id="categories-expense-title">
+              <h2 className="sr-only" id="categories-expense-title">
                 支出
               </h2>
               <ul className="category-list" data-reorder-list>
@@ -1020,7 +1017,7 @@ export default function CategoriesScreen() {
               aria-labelledby="categories-income-title"
               hidden={kind !== 'income'}
             >
-              <h2 className="categories-section" id="categories-income-title">
+              <h2 className="sr-only" id="categories-income-title">
                 收入
               </h2>
               <ul className="category-list" data-reorder-list>
@@ -1039,11 +1036,12 @@ export default function CategoriesScreen() {
           )}
 
           <section aria-labelledby="categories-system-title">
-            <h2 className="categories-section" id="categories-system-title">
+            <h2 className="sr-only" id="categories-system-title">
               系统
             </h2>
             <ul className="category-list">
               <li className="category-row category-row--system" data-category-id={UNCATEGORIZED_CATEGORY_ID}>
+                <span className="settings-row__icon category-row__mark" aria-hidden="true">未</span>
                 <div className="category-row__main">
                   <span className="category-row__name">{systemCategory?.name ?? '未分类'}</span>
                   <span className="category-row__meta">删掉的分类会落到这里</span>

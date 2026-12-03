@@ -255,7 +255,7 @@ describe('dailyExpenseBars', () => {
     expect(bars[29]).toMatchObject({ date: '2026-10-30', isToday: true });
     expect(bars[30]).toMatchObject({ date: '2026-10-31', isFuture: true, hasRows: false });
     expect(barHeightPx(0, 1230)).toBe(2);
-    expect(barHeightPx(1230, 1230)).toBe(74);
+    expect(barHeightPx(1230, 1230)).toBe(64);
   });
 });
 
@@ -464,10 +464,10 @@ describe('LedgerScreen', () => {
     const day19 = dayCard(html, '2026-10-19');
     expect(day20).toContain(ledgerDayLabel('2026-10-20', todayLocalISO()));
     expect(day19).toContain(ledgerDayLabel('2026-10-19', todayLocalISO()));
-    expect(day20).toContain('出 12.30');
-    expect(day20).toContain('入 300.00');
-    expect(day19).toContain('出 5.00');
-    expect(day19).toContain('入 0.00');
+    expect(day20).toContain('出 <span class="num">12.30</span>');
+    expect(day20).toContain('入 <span class="num">300.00</span>');
+    expect(day19).toContain('出 <span class="num">5.00</span>');
+    expect(day19).toContain('入 <span class="num">0.00</span>');
     expect((day20.match(/data-txn-id=/g) ?? []).length).toBe(2);
     expect((day19.match(/data-txn-id=/g) ?? []).length).toBe(1);
 
@@ -478,9 +478,8 @@ describe('LedgerScreen', () => {
     expect(day20).toContain('银行卡');
     const lunchRow = row(day20, 'txn-a');
     expect(lunchRow).toContain(
-      '<span class="ledger-row__account">饭卡</span><span class="ledger-row__note">午饭</span>'
+      '<span>饭卡</span> · <span>午饭</span>'
     );
-    expect(lunchRow).not.toContain('午饭</span><span class="ledger-row__account">');
     expect(day19).toContain('未分类');
     expect(day19).toContain('微信');
 
@@ -518,7 +517,7 @@ describe('LedgerScreen', () => {
     expect(spent).toContain('is-spent');
     expect(spent).toContain('aria-label="10月20日 支出 12.30 元，有 1 笔收入"');
     expect(spent).not.toContain('disabled');
-    // The button is a full-height hit target; the 2–74px bar is drawn inside.
+    // The button is a full-height hit target; the 2–64px bar is drawn inside.
     const spentBody = html.match(/<button[^>]*data-bar-date="2026-10-20"[^>]*>([\s\S]*?)<\/button>/)?.[1] ?? '';
     expect(spentBody).toContain('ledger-bars__fill');
     expect(spentBody).toContain('style="height:');
@@ -534,10 +533,10 @@ describe('LedgerScreen', () => {
     store.data = ledgerData({ monthKey: '2026-09' });
     const html = renderScreen();
 
-    expect(html).toContain('正在加载流水');
+    expect(html).toContain('正在加载本月流水…');
     expect(html).not.toContain('17.30');
-    // The hero keeps its month switcher but never shows another month's totals.
-    expect(html).not.toContain('本月合计');
+    expect(html).toContain('本月合计');
+    expect(html.match(/<strong class="num">—<\/strong>/g)).toHaveLength(2);
   });
 
   it('links a transfer leg to detail and retains group deletion', () => {
@@ -570,8 +569,8 @@ describe('LedgerScreen', () => {
     expect(html).toContain('data-transfer-group="g-1"');
     expect(html).toContain('aria-label="删除转账，转账 · −600.00"');
     // A transfer is neither spending nor earning on the day card either.
-    expect(dayCard(html, '2026-10-20')).toContain('出 0.00');
-    expect(dayCard(html, '2026-10-20')).toContain('入 0.00');
+    expect(dayCard(html, '2026-10-20')).toContain('出 <span class="num">0.00</span>');
+    expect(dayCard(html, '2026-10-20')).toContain('入 <span class="num">0.00</span>');
   });
 
   it('does not offer the group-delete action on a transfer leg with no group id', () => {
@@ -616,8 +615,8 @@ describe('LedgerScreen', () => {
     expect(html).toContain('调整');
     expect(html).not.toContain('未分类');
     expect(html).toContain('50.00');
-    expect(dayCard(html, '2026-10-20')).toContain('出 0.00');
-    expect(dayCard(html, '2026-10-20')).toContain('入 0.00');
+    expect(dayCard(html, '2026-10-20')).toContain('出 <span class="num">0.00</span>');
+    expect(dayCard(html, '2026-10-20')).toContain('入 <span class="num">0.00</span>');
   });
 
   it('appends the project name to the sub-line, grey once that project is archived', () => {

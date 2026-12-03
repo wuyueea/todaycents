@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import BackupScreen from '../../src/screens/BackupScreen';
 import SettingsScreen from '../../src/screens/SettingsScreen';
+import StorageScreen from '../../src/screens/StorageScreen';
 import { runBackHandlers } from '../../src/components/backButton';
 import { readBackupMeta, recordBackupMeta } from '../../src/backup/meta';
 import { buildBackup, serializeBackup } from '../../src/db/backup';
@@ -32,7 +33,8 @@ vi.mock('../../src/backup/device', () => ({
   cachedBackups: { list: mocks.list, read: mocks.read, share: mocks.share },
 }));
 vi.mock('../../src/storage/folder', () => ({
-  deviceFolder: { current: async () => null, open: mocks.openFolder },
+  deviceFolder: { available: async () => false, current: async () => null,
+    status: async () => ({ folder: null, needsReselection: false }), open: mocks.openFolder },
 }));
 
 const previous = { at: '2026-01-01T12:00:00.000Z', rows: 12, bytes: 2048 };
@@ -69,6 +71,7 @@ async function mount(path = '/settings/backup') {
         <Routes>
           <Route path="/settings/backup" element={<BackupScreen />} />
           <Route path="/settings" element={<SettingsScreen />} />
+          <Route path="/settings/storage" element={<StorageScreen />} />
         </Routes>
       </MemoryRouter>
     );
@@ -204,7 +207,7 @@ describe('restore directly from the app cache', () => {
   it('links to the automatic copy after a successful reset', async () => {
     await putAdjustment('清除前流水');
     mocks.list.mockResolvedValue([newCopy]);
-    await mount('/settings');
+    await mount('/settings/storage');
     await click(button('清除所有数据'));
     await waitFor(() => document.querySelector('#reset-confirm-title') !== null);
     await click(button('确认清除'));

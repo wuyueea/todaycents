@@ -144,7 +144,7 @@ describe('ImportConfirmSheet', () => {
     const html = render(<ImportConfirmSheet {...confirmProps} folderName={null} />);
 
     expect(html).toContain('只会放进应用缓存，系统可能清理');
-    expect(html).toContain('请先到「设置 › 存储」允许访问');
+    expect(html).toContain('请先到「设置 › 存储与数据」允许访问');
     expect(html).not.toContain('这一份会存到');
   });
 

@@ -15,6 +15,8 @@ export interface AmountKeypadFieldProps {
   label?: string;
   /** Text shown before anything is typed; also used as the accessible suffix. */
   placeholder?: string;
+  /** Optional formatted button text for an untouched stored amount. */
+  displayValue?: string;
   /** Empty value displayed in the keypad. */
   keypadPlaceholder?: string;
   invalid?: boolean;
@@ -35,6 +37,7 @@ export function AmountKeypadField({
   onChange,
   label = '金额',
   placeholder = '0.00',
+  displayValue,
   keypadPlaceholder = '0.00',
   invalid = false,
   disabled = false,
@@ -49,12 +52,12 @@ export function AmountKeypadField({
         className={`amount-keypad-field${display === '' ? ' is-empty' : ''}`}
         type="button"
         data-amount-open
-        aria-label={`${label} ${display === '' ? placeholder : display}`}
+        aria-label={`${label} ${displayValue ?? (display === '' ? placeholder : display)}`}
         aria-invalid={invalid ? 'true' : undefined}
         disabled={disabled}
         onClick={() => setOpen(true)}
       >
-        {display === '' ? placeholder : display}
+        {displayValue ?? (display === '' ? placeholder : display)}
       </button>
 
       {open && (

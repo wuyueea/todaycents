@@ -63,7 +63,7 @@ export function LedgerCalendar({ monthKey, today, selectedDay, onClose, onMonth,
                 <button key={date} type="button" aria-label={`${monthLabel}${day}日`}
                   aria-current={date === today ? 'date' : undefined} data-selected={date === selectedDay || undefined}
                   disabled={date > today} onClick={() => onDay(date)}>
-                  {day}
+                  <span aria-hidden="true">{day}</span>
                 </button>
               );
             })}

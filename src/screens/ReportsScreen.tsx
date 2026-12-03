@@ -13,7 +13,9 @@ import type {
   ReportCategory,
   YearReport,
 } from '../db/repos/reports';
-import { formatCentsDisplay } from '../components/AmountText';
+import { formatCentsDisplay, formatSignedCents } from '../components/AmountText';
+import { SettingsIcon } from '../components/SettingsIcon';
+import { StatementStateIcon } from '../components/StatementStateIcon';
 import { ReportPie, sliceShade } from '../components/ReportPie';
 import { ReportCategoryDetails } from '../components/ReportCategoryDetails';
 import { useDb, useQuery } from '../store/useDb';
@@ -21,22 +23,8 @@ import { cachedReports, deviceBinaryFileWriter } from '../backup/device';
 import type { CachedFile, ShareOutcome } from '../backup/device';
 import { exportMonthWorkbook, exportYearWorkbook } from '../export/reportWorkbook';
 import { exportToast } from '../backup/format';
-import { formatMonthLabel, monthKeyOf, shiftMonthKey, todayLocalISO } from '../domain/date';
-
-/**
- * 报表: the two questions a month (or a year) has to answer — where the money
- * went, and whether it stayed inside the budget.
- *
- * The screen is a pure renderer over one read from repositories/reports. It
- * never adds up a category, never divides a total and never writes: 月 and 年 are
- * the same two calls (monthReport / yearReport), the same pie and the same
- * twelve bars, with the year view adding the two ends of the year and the month
- * view adding the budget bars.
- *
- * The mode is screen state, not a route: switching 月/年 swaps the numbers
- * under the same heading. A snapshot from the other mode is treated as absent,
- * the way 统计 refuses to paint last month's figures under this month's title.
- */
+import { formatMonthLabel, monthKeyOf, shiftMonthKey } from '../domain/date';
+import { useToday } from '../store/useToday';
 
 /** Which period the screen is describing. */
 export type ReportMode = 'month' | 'year';
@@ -97,8 +85,8 @@ export type BarState = 'current' | 'past' | 'zero' | 'future';
  */
 export function barStateOf(point: MonthPoint, highlightMonth: string): BarState {
   if (point.isFuture) return 'future';
-  if (point.month === highlightMonth) return 'current';
   if (point.cents <= 0) return 'zero';
+  if (point.month === highlightMonth) return 'current';
   return 'past';
 }
 
@@ -109,50 +97,33 @@ export interface MonthlyBarsProps {
   highlightMonth: string;
 }
 
-/**
- * The twelve bars of the year.
- *
- * Heights are relative to the tallest month that has happened, so the shape of
- * the year is what the chart shows rather than the absolute amount. The axis
- * prints every other month plus the highlighted one, and nothing after it —
- * the same six numbers the prototype's axis carries.
- */
+/** Space marks from zero to the next round amount above the tallest bar. */
 export function MonthlyBars({ points, highlightMonth }: MonthlyBarsProps) {
-  const peakCents = points.reduce(
-    (peak, point) => (point.isFuture ? peak : Math.max(peak, point.cents)),
-    0
-  );
-  const summary = points
-    .filter(point => !point.isFuture)
-    .map(point => `${monthNumberOf(point.month)} 月 ${formatCentsDisplay(point.cents)}`)
-    .join('，');
+  const peakCents = points.reduce((peak, point) => point.isFuture ? peak : Math.max(peak, point.cents), 0);
+  const unit = peakCents > 0 ? Math.pow(10, Math.floor(Math.log10(Math.max(1, peakCents / 3)))) : 1;
+  const step = ([1, 2, 3, 5, 10].find(value => value * unit * 3 >= peakCents) ?? 10) * unit;
+  const limit = peakCents > 0 ? 3 * step : 0;
+  const summary = points.map(point =>
+    `${monthNumberOf(point.month)} 月 ${point.isFuture ? '未来' : formatCentsDisplay(point.cents)}`
+  ).join('，');
 
   return (
-    <div className="reports-bars">
-      <div className="reports-bars__plot" role="img" aria-label={`按月支出：${summary}`}>
+    <div className="reports-bars" role="img" aria-label={`按月支出：${summary}`}>
+      <div className="reports-bars__scale" aria-hidden="true">
+        {(limit > 0 ? [limit, step * 2, step, 0] : [0]).map(cents =>
+          <span className="num" key={cents}>{formatCentsDisplay(cents).replace(/\.00$/, '')}</span>
+        )}
+      </div>
+      <div className="reports-bars__plot" aria-hidden="true">
         {points.map(point => {
           const state = barStateOf(point, highlightMonth);
-          const drawn = state === 'past' || state === 'current';
-          return (
-            <span
-              key={point.month}
-              data-bar={point.month}
-              className={`reports-bars__col reports-bars__col--${state}`}
-              style={drawn ? { height: `${barHeightPercent(point.cents, peakCents)}%` } : undefined}
-              aria-hidden="true"
-            />
-          );
+          return <span key={point.month} data-bar={point.month}
+            className={`reports-bars__col reports-bars__col--${state}`}
+            style={state === 'past' || state === 'current' ? { height: `${barHeightPercent(point.cents, limit)}%` } : undefined} />;
         })}
       </div>
       <div className="reports-bars__axis" aria-hidden="true">
-        {points.map((point, index) => {
-          const show = !point.isFuture && (index % 2 === 0 || point.month === highlightMonth);
-          return (
-            <span className="reports-bars__tick" key={point.month}>
-              {show ? String(index + 1) : ''}
-            </span>
-          );
-        })}
+        {points.map(point => <span className="reports-bars__tick num" key={point.month}>{monthNumberOf(point.month)}</span>)}
       </div>
     </div>
   );
@@ -168,6 +139,58 @@ export function budgetFillPercent(spentCents: number, budgetCents: number): numb
 
 type ExportFeedback = { kind: 'notice' | 'error'; text: string };
 
+const EARLIEST_REPORT_YEAR = 1000;
+const EARLIEST_REPORT_MONTH = '1000-01';
+type ReportDatabaseStatus = 'opening' | 'ready' | 'error';
+
+function ReportState({ state, isMonth }: { state: 'opening' | 'loading' | 'db-error' | 'query-error'; isMonth: boolean }) {
+  if (state === 'opening' || state === 'loading') {
+    return <section className="reports-card reports-state reports-state--loading">
+      <p role="status"><span className="reports-loading-ring" aria-hidden="true" />
+        {state === 'opening' ? '正在打开账本…' : '正在读取报表…'}
+      </p>
+      <div aria-hidden="true">
+        {[0, 1, 2].map(index => <div className="reports-placeholder" key={index}>
+          <span /><span><span /><span /></span><span />
+        </div>)}
+      </div>
+    </section>;
+  }
+  const cannotOpen = state === 'db-error';
+  return <section className="reports-card reports-state reports-state--error" role="alert">
+    <StatementStateIcon empty={false} className="reports-state__icon" />
+    <div>
+      <h2>{cannotOpen ? '账本暂时打不开' : '报表暂时打不开'}</h2>
+      <p>{cannotOpen ? '请重新打开应用后再试。' : isMonth ? '可切换月份后再试。' : '可切换年份后再试。'}</p>
+    </div>
+  </section>;
+}
+
+function ReportTotals({ report, isMonth }: { report: MonthReport | YearReport | null; isMonth: boolean }) {
+  const balance = report === null ? null : report.incomeCents - report.expenseCents;
+  const income = report ? formatCentsDisplay(report.incomeCents) : '—';
+  const expense = report ? formatCentsDisplay(report.expenseCents) : '—';
+  return <section className="reports-card reports-overview" aria-label="收支与结余"
+    data-wide-amount={Math.max(income.length, expense.length) >= 10 || undefined}>
+    <div className="reports-overview__columns">
+      <div className="reports-overview__item reports-overview__income">
+        <span className="reports-overview__icon"><SettingsIcon name="wallet" /></span>
+        <div><span>收入</span><strong className="num">{income}</strong></div>
+      </div>
+      <div className="reports-overview__item">
+        <span className="reports-overview__icon"><SettingsIcon name="card" /></span>
+        <div><span>支出</span><strong className="num">{expense}</strong></div>
+      </div>
+    </div>
+    <div className="reports-overview__balance">
+      <span>{isMonth ? '本月结余' : '全年结余'}</span>
+      <strong className="num" data-positive={balance !== null && balance > 0 || undefined}>
+        {balance === null ? '—' : formatSignedCents(balance, 'adjust')}
+      </strong>
+    </div>
+  </section>;
+}
+
 export interface ReportsViewProps {
   mode: ReportMode;
   /** The month being described (YYYY-MM); also the month the series highlights. */
@@ -181,6 +204,7 @@ export interface ReportsViewProps {
   /** The snapshot for this mode, or null while it loads (or belongs elsewhere). */
   data: ReportsData | null;
   error: Error | null;
+  databaseStatus?: ReportDatabaseStatus;
   /**
    * Starts the .xlsx export. Undefined while the database is still opening, so
    * the entry is drawn but cannot claim to have saved anything yet.
@@ -217,6 +241,7 @@ export function ReportsView({
   currentYear,
   data,
   error,
+  databaseStatus = 'ready',
   onExport,
   exporting = false,
   feedback = null,
@@ -238,7 +263,6 @@ export function ReportsView({
   const ready = isMonth ? monthData !== null : yearData !== null;
 
   const expenseCents = monthData?.expenseCents ?? yearData?.expenseCents ?? 0;
-  const incomeCents = monthData?.incomeCents ?? yearData?.incomeCents ?? 0;
   const categories = monthData?.categories ?? yearData?.categories ?? [];
   const series = monthData?.monthlySeries ?? yearData?.monthlySeries ?? [];
   const budgets: readonly BudgetActual[] = monthData?.budgets ?? [];
@@ -246,13 +270,12 @@ export function ReportsView({
   const busiest: MonthExtreme | null = yearData?.busiestMonth ?? null;
   const quietest: MonthExtreme | null = yearData?.quietestMonth ?? null;
 
+  const atFirstPeriod = isMonth ? monthKey <= EARLIEST_REPORT_MONTH : year <= EARLIEST_REPORT_YEAR;
   const atCurrentMonth = monthKey >= currentMonthKey;
   const atCurrentYear = year >= currentYear;
-  const previousMonth = shiftMonthKey(monthKey, -1);
-  const nextMonth = shiftMonthKey(monthKey, 1);
 
   return (
-    <div className="reports-screen">
+    <div className="reports-screen" data-report-mode={mode}>
       <header className="reports-head">
         <h1>报表</h1>
         <div className="reports-seg" role="group" aria-label="月或年">
@@ -280,12 +303,13 @@ export function ReportsView({
           className="reports-period__arrow"
           type="button"
           aria-label={isMonth ? '上个月' : '上一年'}
+          disabled={atFirstPeriod}
           onClick={() => {
-            if (isMonth) onMonthChange(previousMonth);
+            if (isMonth) onMonthChange(shiftMonthKey(monthKey, -1));
             else onYearChange(year - 1);
           }}
         >
-          ‹
+          <SettingsIcon name="back" />
         </button>
         <span className="reports-period__label num">
           {isMonth ? formatMonthLabel(monthKey) : `${year} 年`}
@@ -297,97 +321,25 @@ export function ReportsView({
           disabled={isMonth ? atCurrentMonth : atCurrentYear}
           onClick={() => {
             if (isMonth) {
-              if (!atCurrentMonth) onMonthChange(nextMonth);
+              if (!atCurrentMonth) onMonthChange(shiftMonthKey(monthKey, 1));
             } else if (!atCurrentYear) {
               onYearChange(year + 1);
             }
           }}
         >
-          ›
+          <SettingsIcon name="next" />
         </button>
       </div>
 
+      <ReportTotals report={monthData ?? yearData} isMonth={isMonth} />
       {!ready ? (
-        data === null && error !== null ? (
-          <p className="reports-note reports-note--error" role="alert">
-            报表暂时打不开
-          </p>
-        ) : (
-          <p className="reports-note" role="status">
-            正在读取报表…
-          </p>
-        )
+        <ReportState isMonth={isMonth} state={databaseStatus === 'opening' ? 'opening'
+          : databaseStatus === 'error' ? 'db-error' : error ? 'query-error' : 'loading'} />
       ) : (
         <>
-          <p className="reports-meta">
-            <span>
-              收入 <span className="num">{formatCentsDisplay(incomeCents)}</span>
-            </span>
-            <span>
-              结余 <span className="num">{formatCentsDisplay(incomeCents - expenseCents)}</span>
-            </span>
-          </p>
-
-          <section className="reports-card reports-card--pie" aria-label="钱去哪了">
-            <div className="reports-card__head">
-              <h2 className="reports-card__title">钱去哪了</h2>
-              <span className="reports-card__hint">按一级分类</span>
-            </div>
-            {categories.length === 0 ? (
-              <div className="reports-empty">
-                <p className="reports-empty__title">
-                  {isMonth ? '本月没有支出' : '这一年没有支出'}
-                </p>
-                <p className="reports-empty__note">没有支出，就没有饼可以画。</p>
-              </div>
-            ) : (
-              <ReportPie
-                categories={categories}
-                top={categories.slice(0, 6)}
-                totalCents={expenseCents}
-              />
-            )}
-            <div className="reports-total">
-              <span>支出合计</span>
-              <strong className="num">{formatCentsDisplay(expenseCents)}</strong>
-            </div>
-          </section>
-
-          {categories.length > 0 && (
-            <section className="reports-card reports-rankings" aria-label="分类排行">
-              {categories.map((row, index) => (
-                <button
-                  className="reports-rank"
-                  key={row.categoryId}
-                  type="button"
-                  aria-haspopup="dialog"
-                  onClick={() => onCategorySelect(row)}
-                >
-                  <span
-                    className={`reports-rank__swatch reports-rank__swatch--${sliceShade(index)}`}
-                    aria-hidden="true"
-                  />
-                  <span className="reports-rank__name">{row.name || '未命名分类'}</span>
-                  <span className="reports-rank__amount num">
-                    {formatCentsDisplay(row.cents)}
-                  </span>
-                  <span className="reports-rank__percent num">{row.percent}%</span>
-                  <span className="reports-rank__arrow" aria-hidden="true" />
-                </button>
-              ))}
-            </section>
-          )}
-
-          {!isMonth && (
-            <section className="reports-card" aria-label="按月的支出">
-              <h2 className="reports-card__title">按月的支出</h2>
-              <MonthlyBars points={series} highlightMonth={currentMonthKey} />
-            </section>
-          )}
-
-          {isMonth ? (
+          {isMonth && (
             <section className="reports-card" aria-label="预算对实际">
-              <h2 className="reports-card__title">预算对实际</h2>
+              <h2 className="reports-card__title"><SettingsIcon name="target" />预算执行</h2>
               {budgets.length > 0 && (
                 <ul className="reports-budgets">
                   {budgets.map(budget => (
@@ -425,17 +377,19 @@ export function ReportsView({
                   ))}
                 </ul>
               )}
+              {budgets.length === 0 && <strong className="num reports-budget__unknown">—</strong>}
               {hasUnrecordedBudgets ? (
                 <p className="reports-note">该月有账户的历史额度未记录。</p>
               ) : budgets.length === 0 && (
                 <p className="reports-note">该月未设置账户额度。</p>
               )}
             </section>
-          ) : (
-            busiest !== null &&
-            quietest !== null && (
-              <section className="reports-card" aria-label="两头">
-                <h2 className="reports-card__title">两头</h2>
+          )}
+          {!isMonth && (
+            <section className="reports-card reports-card--trend" aria-label="按月的支出">
+              <h2 className="reports-card__title"><SettingsIcon name="bars" />按月支出</h2>
+              <MonthlyBars points={series} highlightMonth={currentMonthKey} />
+              {busiest !== null && quietest !== null && (
                 <ul className="reports-extremes">
                   <li className="reports-extreme">
                     <span className="reports-extreme__main">
@@ -460,8 +414,47 @@ export function ReportsView({
                     </span>
                   </li>
                 </ul>
-              </section>
-            )
+              )}
+            </section>
+          )}
+
+          <section className="reports-card reports-card--pie" aria-label="消费结构">
+            <h2 className="reports-card__title"><SettingsIcon name="pie" />消费结构</h2>
+            {categories.length === 0 ? (
+              <div className="reports-empty">
+                <StatementStateIcon empty plain className="reports-empty__icon" />
+                <div>
+                  <p className="reports-empty__title">{isMonth ? '本月没有支出' : '这一年没有支出'}</p>
+                  <div className="reports-total"><span>总支出</span><strong className="num">{formatCentsDisplay(expenseCents)}</strong></div>
+                </div>
+              </div>
+            ) : <ReportPie categories={categories} totalCents={expenseCents} />}
+          </section>
+
+          {categories.length > 0 && (
+            <section className="reports-card reports-rankings" aria-label="分类排行">
+              <h2 className="reports-card__title">分类排行</h2>
+              {categories.map((row, index) => (
+                <button
+                  className="reports-rank"
+                  key={row.categoryId}
+                  type="button"
+                  aria-haspopup="dialog"
+                  onClick={() => onCategorySelect(row)}
+                >
+                  <span
+                    className={`reports-rank__swatch reports-rank__swatch--${sliceShade(index)}`}
+                    aria-hidden="true"
+                  />
+                  <span className="reports-rank__name">{row.name || '未命名分类'}</span>
+                  <span className="reports-rank__amount num">
+                    {formatCentsDisplay(row.cents)}
+                  </span>
+                  <span className="reports-rank__percent num">{row.percent}%</span>
+                  <span className="reports-rank__arrow" aria-hidden="true" />
+                </button>
+              ))}
+            </section>
           )}
 
           <button
@@ -523,7 +516,7 @@ function shareFeedback(name: string, outcome: ShareOutcome): ExportFeedback {
 }
 
 export default function ReportsScreen() {
-  const currentMonthKey = monthKeyOf(todayLocalISO());
+  const currentMonthKey = monthKeyOf(useToday());
   const currentYear = Number(currentMonthKey.slice(0, 4));
   const [mode, setMode] = useState<ReportMode>('month');
   const [monthKey, setMonthKey] = useState(currentMonthKey);
@@ -556,14 +549,15 @@ export default function ReportsScreen() {
     return () => { current = false; };
   }, [cacheRevision]);
 
+  const key = mode === 'month' ? monthKey : String(year);
   const query = useQuery<ReportsData>(
     database => loadReportsData(database, mode, monthKey, year),
-    [mode, monthKey, year]
+    [currentMonthKey],
+    `${mode}:${key}`
   );
 
   // A snapshot belonging to the other mode (or the other month) is as absent as
   // no snapshot at all: the heading must never sit above the wrong numbers.
-  const key = mode === 'month' ? monthKey : String(year);
   const data =
     query.data !== null && query.data.kind === mode && query.data.key === key
       ? query.data
@@ -634,6 +628,7 @@ export default function ReportsScreen() {
         currentYear={currentYear}
         data={data}
         error={query.error}
+        databaseStatus={query.databaseStatus}
         onExport={db === null ? undefined : handleExport}
         exporting={operation === 'export'}
         sharing={operation === 'share'}

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AmountKeypadField } from '../components/AmountKeypadField';
+import { SettingsIcon } from '../components/SettingsIcon';
 import { Toast, useToast } from '../components/Toast';
 import { useDb, useQuery } from '../store/useDb';
 import { createProject, listProjects, projectTotals } from '../db/repos/projects';
@@ -164,11 +165,10 @@ export default function ProjectsScreen() {
     const { project } = row;
     const archived = project.status === 'archived';
     const budgetCents = project.budgetCents;
-    const total = `${row.txnCount} 笔 · 已花 ${formatCentsDisplay(row.totalCents)}`;
 
     return (
       <li
-        className={archived ? 'project-row project-row--archived' : 'project-card'}
+        className={archived ? 'project-card project-row--archived' : 'project-card'}
         key={project.id}
         data-project-id={project.id}
       >
@@ -177,18 +177,19 @@ export default function ProjectsScreen() {
           to={`/settings/projects/${encodeURIComponent(project.id)}`}
         >
           <span className="project-row__head">
-            <span className="project-row__name">{project.name}</span>
-            {archived && <span className="project-row__archived">已归档</span>}
+            <span className="settings-row__icon"><SettingsIcon name="folder" /></span>
+            <span className="project-row__identity">
+              <span className="project-row__name">{project.name}</span>
+              <span className="project-row__meta">{row.txnCount} 笔</span>
+            </span>
             <span className="project-row__arrow" aria-hidden="true">
-              ›
+              <SettingsIcon name="next" />
             </span>
           </span>
-          <span className="project-row__meta">{total}</span>
-          {budgetCents !== null && (
-            <span className="project-row__budget num">
-              预算 {formatCentsDisplay(budgetCents)} · 已用 {formatCentsDisplay(row.totalCents)}
-            </span>
-          )}
+          <span className="project-row__totals">
+            <span>已花 <strong className="num">{formatCentsDisplay(row.totalCents)}</strong></span>
+            {budgetCents !== null && <span>预算 <strong className="num">{formatCentsDisplay(budgetCents)}</strong></span>}
+          </span>
         </Link>
         {budgetCents !== null && budgetCents > 0 && (
           <progress
@@ -210,12 +211,9 @@ export default function ProjectsScreen() {
     <div className="projects-screen projects-screen--v1">
       <header className="settings-header">
         <Link className="add-back" to="/settings" aria-label="返回设置">
-          ‹
+          <SettingsIcon name="back" />
         </Link>
         <h1 id="projects-heading" tabIndex={-1}>项目</h1>
-        {data !== null && (
-          <span className="settings-header__meta">{liveRows.length} 个进行中</span>
-        )}
       </header>
 
       {data === null ? (
@@ -240,7 +238,10 @@ export default function ProjectsScreen() {
           )}
 
           {liveRows.length > 0 && (
-            <ul className="projects-list">{liveRows.map(renderRow)}</ul>
+            <section aria-labelledby="projects-active-title">
+              <h2 className="projects-section" id="projects-active-title">进行中</h2>
+              <ul className="projects-list">{liveRows.map(renderRow)}</ul>
+            </section>
           )}
 
           {archivedRows.length > 0 && (

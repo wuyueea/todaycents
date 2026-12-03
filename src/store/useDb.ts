@@ -117,6 +117,9 @@ export interface UseQueryResult<T> {
   error: Error | null;
 }
 
+type DatabaseStatus = 'opening' | 'ready' | 'error';
+const pendingQuery = { data: null, loading: true, error: null };
+
 /**
  * Runs a query against the app database and reruns it whenever deps or the
  * global revision changes.
@@ -124,16 +127,18 @@ export interface UseQueryResult<T> {
  * Each run owns a cancelled flag: when deps change (or the component unmounts)
  * the previous run is marked cancelled and its result is dropped, so a slow
  * old query can never overwrite a newer one.
+ * A new snapshotKey also clears the previous result during render, while a
+ * revision of the same snapshot keeps its data until the query settles.
  */
 export function useQuery<T>(
   fn: (db: Db) => Promise<T>,
-  deps: readonly unknown[]
-): UseQueryResult<T> {
+  deps: readonly unknown[],
+  snapshotKey?: string
+): UseQueryResult<T> & { databaseStatus: DatabaseStatus } {
   const { db, revision, error: dbError } = useDb();
-  const [state, setState] = useState<UseQueryResult<T>>({
-    data: null,
-    loading: true,
-    error: null,
+  const [state, setState] = useState<{ key: string | undefined; result: UseQueryResult<T> }>({
+    key: snapshotKey,
+    result: pendingQuery,
   });
 
   // A query function is usually an inline closure. Keep the newest one in a
@@ -146,16 +151,19 @@ export function useQuery<T>(
     if (!db) return;
 
     let cancelled = false;
-    setState(previous => ({ data: previous.data, loading: true, error: null }));
+    setState(previous => ({
+      key: snapshotKey,
+      result: { ...pendingQuery, data: previous.key === snapshotKey ? previous.result.data : null },
+    }));
 
     fnRef.current(db).then(
       data => {
         if (cancelled) return;
-        setState({ data, loading: false, error: null });
+        setState({ key: snapshotKey, result: { data, loading: false, error: null } });
       },
       reason => {
         if (cancelled) return;
-        setState({ data: null, loading: false, error: asError(reason) });
+        setState({ key: snapshotKey, result: { data: null, loading: false, error: asError(reason) } });
       }
     );
 
@@ -165,13 +173,14 @@ export function useQuery<T>(
     // deps is intentionally spread: useQuery mirrors useEffect's dependency
     // contract for its callers.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [db, revision, ...deps]);
+  }, [db, revision, snapshotKey, ...deps]);
 
   if (!db) {
     return dbError
-      ? { data: null, loading: false, error: dbError }
-      : { data: null, loading: true, error: null };
+      ? { databaseStatus: 'error', data: null, loading: false, error: dbError }
+      : { databaseStatus: 'opening', ...pendingQuery };
   }
 
-  return state;
+  const result = state.key === snapshotKey ? state.result : pendingQuery;
+  return { ...result, databaseStatus: 'ready' };
 }

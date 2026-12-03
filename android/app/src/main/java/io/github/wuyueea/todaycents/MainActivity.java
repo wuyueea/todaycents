@@ -41,6 +41,7 @@ public class MainActivity extends BridgeActivity {
         // Register before super.onCreate: BridgeActivity builds the bridge there,
         // and a plugin added afterwards would miss the first page load.
         registerPlugin(FolderPlugin.class);
+        registerPlugin(QuickEntryImePlugin.class);
         super.onCreate(savedInstanceState);
 
         // Capacitor 8 hands the back key to its App plugin, which this app does

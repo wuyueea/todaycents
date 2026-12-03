@@ -45,14 +45,6 @@
     height: 44px;
   }
 
-  .entry-ledger-link {
-    display: flex;
-    min-height: 44px;
-    align-items: center;
-    justify-content: center;
-    padding: 0 18px;
-  }
-
   /* Row menus sit in 52–60px rows with 10px padding; expanding them into that
      padding does not change the row height. */
   .category-row__menu,

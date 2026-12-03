@@ -1,15 +1,16 @@
 import { describe, it, expect, vi } from 'vitest';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
-import SettingsScreen, { ResetConfirmSheet, StorageRow } from '../../src/screens/SettingsScreen';
+import SettingsScreen from '../../src/screens/SettingsScreen';
+import { ResetConfirmSheet } from '../../src/screens/StorageReset';
 
 // Every row is a name and a link; the fixed-cost row is the one exception,
 // because a waiting candidate must not depend on the owner opening the page.
-const pendingFixedCosts = vi.hoisted(() => ({ count: 0 }));
+const pendingFixedCosts = vi.hoisted(() => ({ count: 0, status: 'ready' }));
 
 vi.mock('../../src/store/useDb', () => ({
   useDb: () => ({ db: { fake: true }, revision: 0, bump: () => {}, error: null }),
-  useQuery: () => ({ data: pendingFixedCosts.count, loading: false, error: null }),
+  useQuery: () => ({ data: pendingFixedCosts.count, databaseStatus: pendingFixedCosts.status, loading: false, error: null }),
 }));
 
 function renderSettings(state?: unknown): string {
@@ -35,7 +36,7 @@ describe('SettingsScreen', () => {
     const html = renderSettings();
 
     expect(html).toContain('<h1>设置</h1>');
-    for (const name of ['账户', '分类', '标签', '项目', '固定支出', '存储', '备份与恢复', '清除所有数据']) {
+    for (const name of ['账户', '分类', '标签', '项目', '固定支出', '存储与数据', '备份与恢复']) {
       expect(html).toContain(`>${name}<`);
     }
     // The meta lines (counts, last backup time) are gone for good.
@@ -63,10 +64,10 @@ describe('SettingsScreen', () => {
     expect(html).not.toContain('条待确认');
   });
 
-  it('groups the A entries into two management cards and a separate reset card', () => {
+  it('groups the A entries into two cards and sends storage to its own page', () => {
     const html = renderSettings();
     const sections = [...html.matchAll(/<section\b[^>]*>[\s\S]*?<\/section>/g)].map(match => match[0]);
-    expect(sections).toHaveLength(3);
+    expect(sections).toHaveLength(2);
     const expected = [
       ['记账管理', ['/accounts', '/settings/categories', '/settings/tags', '/settings/projects', '/settings/fixed']],
       ['数据与备份', ['/settings/backup', '/settings/storage']],
@@ -76,10 +77,7 @@ describe('SettingsScreen', () => {
       expect([...sections[index]!.matchAll(/href="([^"]+)"/g)].map(match => match[1])).toEqual(paths);
       expect(sections[index]).not.toContain('清除所有数据');
     });
-    const reset = sections[2];
-    expect(reset).toContain('settings-row--danger');
-    expect(reset).toContain('清除前会先备份，清除后不可撤销。');
-    expect(reset).not.toContain('href=');
+
   });
 
   it('has no back chevron and no report row: it is a tab, 报表 is another', () => {
@@ -165,53 +163,20 @@ describe('SettingsScreen', () => {
     expect(html).not.toContain('class="toast"');
   });
 });
-describe('数据与备份 and reset', () => {
-  it('holds 存储 above 清除所有数据, and both are names only', () => {
-    const html = renderSettings();
-
-    expect(html).toContain('数据');
-    expect(html).toContain('href="/settings/storage"');
-    expect(html).toContain('清除所有数据');
-
-    // 存储 first, the destructive row last.
-    expect(html.indexOf('href="/settings/storage"')).toBeLessThan(
-      html.indexOf('清除所有数据')
-    );
-    // Data follows ledger management; storage stays name-only.
-    expect(html.indexOf('数据')).toBeGreaterThan(html.indexOf('href="/settings/categories"'));
-    expect(html.indexOf('数据')).toBeGreaterThan(html.indexOf('href="/settings/projects"'));
-    expect(html).not.toContain('settings-row__value');
-    expect(html).not.toContain('默认（应用缓存）');
-  });
-
-  it('keeps the 存储 row a plain name, with no location underneath', () => {
-    const html = render(
-      <MemoryRouter>
-        <StorageRow />
-      </MemoryRouter>
-    ).replace(/<!-- -->/g, '');
-
-    expect(html).toContain('href="/settings/storage"');
-    expect(html).toContain('>存储<');
-    expect(html).not.toContain('settings-row__value');
-  });
-
-  it('keeps 清除所有数据 a button in danger text, not a link', () => {
-    const html = renderSettings();
-
-    expect(html).toContain('settings-row--danger');
-    const row = html.match(/<button[^>]*class="settings-row settings-row--danger"[^>]*>/)?.[0] ?? '';
-    expect(row).toContain('type="button"');
-    expect(row).not.toContain('href');
-  });
-
-  it('still renders the row with no database, because the screen reads nothing', () => {
-    const html = renderSettings();
-
-    expect(html).toContain('清除所有数据');
-    expect(html).toContain('settings-row--danger');
-    // No query means no loading line either: the page is a list of links.
-    expect(html).not.toContain('数据层未就绪');
+describe('Settings database state', () => {
+  it.each([
+    ['opening', '正在打开账本…', 'status'],
+    ['error', '账本暂时打不开', 'alert'],
+  ])('surfaces %s once and keeps the storage link', (status, message, role) => {
+    pendingFixedCosts.status = status;
+    try {
+      const html = renderSettings();
+      expect(html).toContain('href="/settings/storage"');
+      expect(html).toMatch(new RegExp(`class="settings-health[^"]*" role="${role}"[^>]*>[\\s\\S]*?${message}`));
+      expect(html).not.toContain('清除所有数据');
+    } finally {
+      pendingFixedCosts.status = 'ready';
+    }
   });
 });
 
@@ -228,13 +193,13 @@ describe('ResetConfirmSheet', () => {
     );
 
     expect(html).toContain('清除所有数据');
-    expect(html).toContain('将删除 5 行流水记录、7 个账户、13 个分类、2 个标签、2 个项目。');
-    expect(html).toContain('每笔转账的转出和转入各计 1 行，已删除的流水也计入。');
-    // The starter set survives, exactly as a first launch writes it.
-    expect(html).toContain('只留下 3 个账户和 12 个分类');
-    expect(html).toContain('不能撤销');
-    // And a backup is written before anything is deleted, into the chosen folder.
-    expect(html).toContain('会先把现在的账本写成一份备份文件，再清除');
+    expect([...html.matchAll(/<dt>(.*?)<\/dt><dd><strong class="num">(\d+)<\/strong> (.*?)<\/dd>/g)]
+      .map(row => row.slice(1))).toEqual([
+      ['流水记录', '5', '行'], ['账户', '7', '个'], ['分类', '13', '个'],
+      ['标签', '2', '个'], ['项目', '2', '个'],
+    ]);
+    expect(html).toContain('转账按两行计，含已删除流水。');
+    expect(html).toContain('清除后恢复初始账本，不可撤销。');
     expect(html).toContain('这一份会存到「Books」文件夹。');
 
     expect(html).toContain('确认清除');
@@ -256,7 +221,7 @@ describe('ResetConfirmSheet', () => {
       />
     );
 
-    expect(html).toContain('只会放进应用缓存，系统可能清理');
+    expect(html).toContain('清除前备份至应用缓存，可能被系统清理');
     expect(html).not.toContain('这一份会存到');
   });
 

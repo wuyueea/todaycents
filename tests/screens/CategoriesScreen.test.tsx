@@ -143,7 +143,7 @@ describe('CategoriesScreen', () => {
 
     expect(html).toContain('还有 1 个二级分类未归档');
     expect(html).toContain('恢复本分类后会重新出现');
-    expect(html).toContain('settings-header__meta">0 个</span>');
+    expect(html).toContain('未分类');
     store.data = categoriesData();
   });
 

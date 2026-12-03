@@ -618,7 +618,7 @@ describe('TxnEditScreen', () => {
     expect(chip).toContain('aria-pressed="true"');
     expect(html).toContain('>国庆去成都</button>');
 
-    const order = ['data-tag-id="tag-night"', 'data-project-id="p-trip"', 'id="edit-note"'].map(marker =>
+    const order = ['id="edit-note"', 'data-tag-id="tag-night"', 'data-project-id="p-trip"'].map(marker =>
       html.indexOf(marker)
     );
     expect(order.every(index => index >= 0)).toBe(true);
